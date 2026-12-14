@@ -86,7 +86,7 @@ Grok Build 的 Agent / Composer 默认只认自家订阅与官方后端。通过
 | Grok Build 3.27 本地循环开关回退 | ✅ 上游 0.2.2 |
 | Agents Window（Molten）走桥接代理 | ✅ 0.2.46 |
 | Statsig gate 键与客户端哈希一致（`h*31+c` 十进制） | ✅ 0.2.46 |
-| Agent Review（bugbot；官方模型或指定 Magpie 模型） | ✅ 0.2.76（引擎 0.2.29；Magpie 模式本地 review、预算档位与统计面板） |
+| Agent Review（bugbot；官方模型或指定 Magpie 模型） | ✅ 0.2.76（引擎 0.2.30；本地 review、预算档位与自定义提示词） |
 | Remote-SSH 窗口的 Agent 经本机 Magpie 推理 | ✅ 0.2.73（命名档案写入本机路由；Private Inference 除外） |
 | Tab 补全 / 行内补全 | 沿用 Grok Build 原路径 |
 

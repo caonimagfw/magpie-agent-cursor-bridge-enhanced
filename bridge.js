@@ -225,7 +225,7 @@ if(command==='status') {
     // takes the display-name and order overrides.
     fetchCatalogue:async(connection,config)=>{
       const catalogue=await gatewayModels(connection);
-      return {...catalogue,agentReview:{mode:config.agentReview?.mode||'official',model:config.agentReview?.model||'',budget:config.agentReview?.budget||'standard'},models:applyModelPreferences(catalogue.models,{modelNames:config.modelNames,modelOrder:config.modelOrder,modelHidden:config.modelHidden,modelEndpoints:config.modelEndpoints,keep:connection.model})};
+      return {...catalogue,agentReview:{mode:config.agentReview?.mode||'official',model:config.agentReview?.model||'',budget:config.agentReview?.budget||'standard',instructions:config.agentReview?.instructions||''},models:applyModelPreferences(catalogue.models,{modelNames:config.modelNames,modelOrder:config.modelOrder,modelHidden:config.modelHidden,modelEndpoints:config.modelEndpoints,keep:connection.model})};
     },
     writeEffective:text=>atomic(file('effective.json'),text),
     // status.json always advertises the configured mode, so the control panel

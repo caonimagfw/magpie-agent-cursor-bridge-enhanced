@@ -97,7 +97,7 @@
 [hidden] { display: none !important; }
 html, body { margin: 0; padding: 0; background: var(--magpie-bg, var(--bg)); color: var(--magpie-fg, var(--fg)); font: 13px/1.5 var(--magpie-font, var(--font)); -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; text-rendering: optimizeLegibility; }
 /* 不设最大宽度：控制台嵌在 Magpie 面板里要吃满可用宽度，只留两侧内边距 */
-main { padding: var(--sp-5) var(--sp-6) 32px; display: flex; flex-direction: column; gap: 14px; }
+main { padding: var(--sp-5) var(--sp-6) 16px; display: flex; flex-direction: column; gap: 10px; }
 h1, h2 { margin: 0; font-weight: 600; letter-spacing: -.01em; }
 h1 { font-size: 15px; line-height: 1.35; }
 h2 { font-size: 13px; line-height: 1.4; color: var(--magpie-fg, var(--fg)); font-weight: 600; }
@@ -111,7 +111,7 @@ code { font: 11.5px var(--magpie-code, var(--code)); padding: 1px 5px; border-ra
 :is(.output, .store-pre, .chat-tool-block pre, .store-dialog-body)::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--magpie-fg, var(--fg)) 34%, transparent); }
 
 /* ---------- 3 组件层：页头 ---------- */
-.head { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 14px 16px; background: var(--magpie-card, var(--card)); border: 1px solid var(--magpie-line, var(--line)); border-radius: var(--r-lg); box-shadow: var(--shadow-1); }
+.head { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 16px; background: var(--magpie-card, var(--card)); border: 1px solid var(--magpie-line, var(--line)); border-radius: var(--r-lg); box-shadow: var(--shadow-1); }
 .identity { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .sub { margin: 3px 0 0; font-size: 12px; color: var(--magpie-muted, var(--muted)); overflow-wrap: anywhere; }
 .head-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; flex-wrap: wrap; }
@@ -201,6 +201,14 @@ a.link-button:hover { border-color: var(--line-strong); background: var(--surfac
 /* The field is a label for click-to-focus, but it must stay a horizontal row. */
 .settings .setting > label.field { flex-direction: row; gap: 7px; font-size: 11.5px; color: var(--magpie-muted, var(--muted)); white-space: nowrap; }
 .settings .setting .label { display: inline-flex; align-items: center; gap: 2px; letter-spacing: .01em; }
+/* The review prompt lives in its own card; the editor is prose, not a control. */
+.agent-review-card .db-body { display: flex; flex-direction: column; gap: 12px; }
+.agent-review-card .settings-row { align-items: flex-end; gap: 18px 24px; }
+.agent-review-card .setting { display: flex; flex-direction: column; gap: 8px; font-size: 11.5px; color: var(--magpie-muted, var(--muted)); white-space: nowrap; }
+.agent-review-card .setting > label.field { flex-direction: row; gap: 7px; font-size: 11.5px; color: var(--magpie-muted, var(--muted)); white-space: nowrap; }
+.agent-review-card .model-names-actions .actions-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.agent-review-card textarea { width: 100%; min-height: 260px; padding: 10px 12px; font: 12px/1.55 var(--magpie-code, var(--code)); color: var(--magpie-fg, var(--fg)); background: var(--magpie-card, var(--card)); border: 1px solid var(--magpie-line, var(--line)); border-radius: var(--r-sm); resize: vertical; box-shadow: inset 0 1px 1px rgba(16, 24, 40, .03); }
+.agent-review-card textarea:focus { outline: none; border-color: var(--magpie-accent, var(--accent)); box-shadow: 0 0 0 3px var(--ring); }
 
 /* ---------- 组件层：说明气泡 ---------- */
 .tip { position: relative; vertical-align: 1px; display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; margin-left: 4px; border: 1px solid color-mix(in srgb, var(--magpie-muted, var(--muted)) 45%, transparent); border-radius: 50%; font-size: 9.5px; font-weight: 600; line-height: 1; color: var(--magpie-muted, var(--muted)); cursor: help; user-select: none; transition: color .12s var(--ease), border-color .12s var(--ease), background .12s var(--ease); }
@@ -235,7 +243,7 @@ input[type="checkbox"] { accent-color: var(--magpie-accent, var(--accent)); widt
 /* Collapsible cards share one shell: the body pads itself, so the summary can
    span the full card width and the state text stays aligned with the arrow. */
 :is(.model-names-card, .db-card, .settings-card) { padding: 0; }
-:is(.model-names-card, .db-card, .settings-card) > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 13px 16px; cursor: pointer; list-style: none; user-select: none; border-radius: var(--r-lg); transition: background .12s var(--ease); }
+:is(.model-names-card, .db-card, .settings-card) > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 16px; cursor: pointer; list-style: none; user-select: none; border-radius: var(--r-lg); transition: background .12s var(--ease); }
 :is(.model-names-card, .db-card, .settings-card) > summary:hover { background: var(--surface-2); }
 :is(.model-names-card, .db-card, .settings-card) > summary::-webkit-details-marker { display: none; }
 :is(.model-names-card, .db-card, .settings-card) > summary::after { content: ""; width: 7px; height: 7px; margin-left: 2px; border-right: 1.5px solid var(--magpie-muted, var(--muted)); border-bottom: 1.5px solid var(--magpie-muted, var(--muted)); transform: rotate(45deg); transition: transform .15s var(--ease); flex-shrink: 0; }

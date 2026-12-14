@@ -115,31 +115,9 @@
             </select></label>
           </div>
         </div>
-        <div class="settings-row">
-          <div class="setting">
-            <span class="label">Agent Review 模型来源<span class="tip" role="button" tabindex="0" aria-label="Agent Review 模型来源说明" data-tip="选择 Agent Review（bugbot）由谁执行：「Cursor 官方模型」保持官方订阅与计费，桥接只负责转发；「Magpie 模型」由桥接引擎在本地完成 review，模型调用与计费走 Magpie（需要桥接正在运行）。切换会重启引擎，当前对话可能中断一次。">?</span></span>
-            <label class="field select" for="agentReviewMode"><select id="agentReviewMode" aria-label="Agent Review 模型来源">
-              <option value="official">Cursor 官方模型（官方计费）</option>
-              <option value="magpie">Magpie 模型（本地 review）</option>
-            </select></label>
-          </div>
-          <div class="setting">
-            <span class="label">Agent Review Magpie 模型<span class="tip" role="button" tabindex="0" aria-label="Agent Review Magpie 模型说明" data-tip="「模型来源」选择 Magpie 时生效：Agent Review 固定使用这里选中的 Magpie 模型（全局生效）。首版本地 review 在客户端不执行本地工具时直接基于 diff 与上下文给出结论；官方模式忽略此设置。">?</span></span>
-            <label class="field select" for="agentReviewModel"><select id="agentReviewModel" aria-label="Agent Review Magpie 模型">
-              <option value="">（选择模型）</option>
-            </select></label>
-          </div>
-          <div class="setting">
-            <span class="label">Agent Review 上下文预算<span class="tip" role="button" tabindex="0" aria-label="Agent Review 上下文预算说明" data-tip="Magpie 模式下引擎发送给模型的 review 上下文上限：省约 50K token，标准约 100K，深入约 200K；实际值还会按所选模型的上下文窗口自动收敛。diff 与上下文文件会按相关度与改动量裁剪，选择更小的档位可降低占用与费用。">?</span></span>
-            <label class="field select" for="agentReviewBudget"><select id="agentReviewBudget" aria-label="Agent Review 上下文预算">
-              <option value="economy">省（约 50K token）</option>
-              <option value="standard">标准（约 100K token）</option>
-              <option value="deep">深入（约 200K token）</option>
-            </select></label>
-          </div>
-        </div>
 
       </div>
+
 
       <div class="settings-group">
         <div class="settings-group-head"><span>模型与日志</span></div>
@@ -260,6 +238,47 @@
       <div class="model-names-actions">
         <span id="modelNamesStatus" class="hint"></span>
         <button id="saveModelNames" class="primary" type="button">保存全部</button>
+      </div>
+    </div>
+  </details>
+
+  <details id="agentReviewCard" class="card model-names-card agent-review-card">
+    <summary>
+      <span class="model-names-title"><h2>Agent Review</h2><span class="hint">本地 review 的模型、上下文预算与提示词</span></span>
+      <span class="hint model-names-state" id="agentReviewState">展开后编辑</span>
+    </summary>
+    <div class="db-body">
+      <div class="settings-row">
+        <div class="setting">
+          <span class="label">模型来源<span class="tip" role="button" tabindex="0" aria-label="Agent Review 模型来源说明" data-tip="选择 Agent Review（bugbot）由谁执行：「Cursor 官方模型」保持官方订阅与计费，桥接只负责转发；「Magpie 模型」由桥接引擎在本地完成 review，模型调用与计费走 Magpie（需要桥接正在运行）。切换会重启引擎，当前对话可能中断一次。">?</span></span>
+          <label class="field select" for="agentReviewMode"><select id="agentReviewMode" aria-label="Agent Review 模型来源">
+            <option value="official">Cursor 官方模型（官方计费）</option>
+            <option value="magpie">Magpie 模型（本地 review）</option>
+          </select></label>
+        </div>
+        <div class="setting">
+          <span class="label">Magpie 模型<span class="tip" role="button" tabindex="0" aria-label="Agent Review Magpie 模型说明" data-tip="「模型来源」选择 Magpie 时生效：Agent Review 固定使用这里选中的 Magpie 模型（全局生效）。本地 review 在客户端不执行本地工具时直接基于 diff 与上下文给出结论；官方模式忽略此设置。">?</span></span>
+          <label class="field select" for="agentReviewModel"><select id="agentReviewModel" aria-label="Agent Review Magpie 模型">
+            <option value="">（选择模型）</option>
+          </select></label>
+        </div>
+        <div class="setting">
+          <span class="label">上下文预算<span class="tip" role="button" tabindex="0" aria-label="Agent Review 上下文预算说明" data-tip="Magpie 模式下引擎发送给模型的 review 上下文上限：省约 50K token，标准约 100K，深入约 200K；实际值还会按所选模型的上下文窗口自动收敛。diff 与上下文文件会按相关度与改动量裁剪，选择更小的档位可降低占用与费用。">?</span></span>
+          <label class="field select" for="agentReviewBudget"><select id="agentReviewBudget" aria-label="Agent Review 上下文预算">
+            <option value="economy">省（约 50K token）</option>
+            <option value="standard">标准（约 100K token）</option>
+            <option value="deep">深入（约 200K token）</option>
+          </select></label>
+        </div>
+      </div>
+      <span class="hint">提示词默认显示引擎内置文本；修改后点「保存 Agent Review」生效（引擎自动重启）。「恢复默认提示词」把编辑框还原为内置文本，保存后即使用默认。官方模式忽略模型、预算与提示词设置。</span>
+      <textarea id="agentReviewInstructions" rows="16" spellcheck="false" aria-label="Agent Review 提示词"></textarea>
+      <div class="model-names-actions">
+        <span id="agentReviewInstructionsHint" class="hint">当前使用默认提示词</span>
+        <span class="actions-right">
+          <button id="agentReviewInstructionsReset" class="ghost" type="button">恢复默认提示词</button>
+          <button id="saveAgentReview" class="primary" type="button">保存 Agent Review</button>
+        </span>
       </div>
     </div>
   </details>

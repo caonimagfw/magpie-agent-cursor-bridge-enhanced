@@ -18,6 +18,22 @@
     standard: '标准（约 100K）',
     deep: '深入（约 200K）'
   });
+  // Keep verbatim in sync with REVIEW_INSTRUCTIONS in the engine
+  // (server/src/api/cursor/bugbot.rs); it is only used to seed the editor and
+  // to recognise "unchanged default".
+  const DEFAULT_AGENT_REVIEW_INSTRUCTIONS = `You are a senior code reviewer. Review the provided git diff for real defects: correctness bugs, security issues, resource leaks, race conditions, broken error handling, and violations of the surrounding code's contracts.
+
+You work in rounds and reply with exactly one JSON object per round:
+- To inspect the repository (read-only): {"action":"tool","tool":"read|grep|ls","path":"relative/path","pattern":"regex","glob":"*.rs"}
+  Use it only when the diff and context files are not enough. Prefer read on files that appear in the diff.
+- To finish: {"action":"final","summary":"one sentence summary","issues":[{"title":"short title","description":"what is wrong and why it matters","severity":"high|medium|low","category":"correctness|security|performance|reliability|other","confidence":0.0,"file":"relative path","start_line":1,"end_line":1}]}
+
+Rules:
+- Only report issues you can point at in the diff, the context files, or a tool result.
+- Do not report style preferences, naming, formatting, or speculative concerns.
+- Prefer a few high-confidence findings over many weak ones.
+- Use an empty issues array when you find nothing. Do not wrap the JSON in markdown fences.`;
+  const AGENT_REVIEW_INSTRUCTIONS_LIMIT = 16000;
 
   // Two different locks: `busy` is this page's own request, `serverBusy` is
   // the control server's exclusive job. The server lock is authoritative and
@@ -497,8 +513,64 @@
     $('agentReviewMode').value = mode;
     const budget = Object.hasOwn(AGENT_REVIEW_BUDGETS, value?.budget) ? value.budget : 'standard';
     $('agentReviewBudget').value = budget;
+    const custom = typeof value?.instructions === 'string' ? value.instructions : '';
+    $('agentReviewInstructions').value = custom.trim() ? custom : DEFAULT_AGENT_REVIEW_INSTRUCTIONS;
+    updateAgentReviewInstructionsHint();
     fillAgentReviewModels(value?.model || '');
     syncAgentReviewControls();
+  }
+
+  function updateAgentReviewInstructionsHint() {
+    const box = $('agentReviewInstructions');
+    const hint = $('agentReviewInstructionsHint');
+    if (!box || !hint) return;
+    const custom = box.value.trim() !== '' && box.value.trim() !== DEFAULT_AGENT_REVIEW_INSTRUCTIONS.trim();
+    hint.textContent = custom ? '已自定义提示词（保存后生效）' : '当前使用默认提示词';
+    const state = $('agentReviewState');
+    if (state) {
+      const mode = $('agentReviewMode')?.value === 'magpie' ? 'Magpie' : '官方';
+      state.textContent = `${mode}${custom ? ' · 已自定义提示词' : ''} · 展开编辑`;
+    }
+  }
+
+  function resetAgentReviewInstructions() {
+    const box = $('agentReviewInstructions');
+    if (!box) return;
+    box.value = DEFAULT_AGENT_REVIEW_INSTRUCTIONS;
+    updateAgentReviewInstructionsHint();
+  }
+
+  async function saveAgentReviewSettings() {
+    const box = $('agentReviewInstructions');
+    const hint = $('agentReviewInstructionsHint');
+    if (!box) return;
+    if (box.value.length > AGENT_REVIEW_INSTRUCTIONS_LIMIT) {
+      if (hint) hint.textContent = `提示词不能超过 ${AGENT_REVIEW_INSTRUCTIONS_LIMIT} 个字符`;
+      return;
+    }
+    const instructions = box.value.trim() === DEFAULT_AGENT_REVIEW_INSTRUCTIONS.trim() ? '' : box.value;
+    try {
+      await api('/api/settings', {
+        method: 'POST',
+        body: {
+          agentReview: {
+            mode: $('agentReviewMode')?.value || 'official',
+            model: $('agentReviewModel')?.value.trim() || '',
+            budget: $('agentReviewBudget')?.value || 'standard',
+            instructions
+          }
+        }
+      });
+      updateAgentReviewInstructionsHint();
+      if (hint) {
+        hint.textContent = instructions
+          ? '已保存自定义提示词，引擎将在数秒内重启'
+          : '已恢复默认提示词，引擎将在数秒内重启';
+      }
+      loadStatus({quiet: true});
+    } catch (error) {
+      if (hint) hint.textContent = `保存失败：${error.message}`;
+    }
   }
 
   async function fillAgentReviewModels(selected) {
@@ -523,6 +595,7 @@
     const model = $('agentReviewModel');
     if (!mode || !model) return;
     model.disabled = mode.value !== 'magpie';
+    updateAgentReviewInstructionsHint();
   }
 
   // The parameters card is collapsed by default; while closed the summary
@@ -803,7 +876,6 @@
     const beforeMode = lastOverview?.settings?.values?.runMode;
     const beforeSubagentMode = lastOverview?.settings?.values?.subagentMode;
     const beforeOfficialModels = lastOverview?.settings?.values?.showOfficialModels;
-    const beforeAgentReview = lastOverview?.settings?.values?.agentReview;
     const beforeTraces = lastOverview?.settings?.values?.tracesRetentionDays;
     const beforeSessions = lastOverview?.settings?.values?.sessionsRetentionDays;
     // The first /api/status response fills this form, and on Windows the
@@ -819,13 +891,8 @@
     if ($('showOfficialModels').value === 'on' || $('showOfficialModels').value === 'off') {
       body.showOfficialModels = $('showOfficialModels').value === 'on';
     }
-    if ($('agentReviewMode')?.value) {
-      body.agentReview = {
-        mode: $('agentReviewMode').value,
-        model: $('agentReviewModel')?.value.trim() || '',
-        budget: $('agentReviewBudget')?.value || 'standard'
-      };
-    }
+    // Agent Review settings live in their own card and are saved there, so
+    // this form never rewrites them.
     for (const key of ['refreshSeconds', 'gatewayGraceSeconds', 'logLimitMB', 'tracesRetentionDays', 'sessionsRetentionDays']) {
       const raw = $(key).value.trim();
       if (raw !== '') body[key] = Number(raw);
@@ -877,9 +944,6 @@
       const retentionHint = beforeTraces !== result.settings.tracesRetentionDays || beforeSessions !== result.settings.sessionsRetentionDays
         ? '保留策略已更新，下一轮后台清理生效；'
         : '';
-      const agentReviewHint = JSON.stringify(beforeAgentReview) !== JSON.stringify(result.settings.agentReview)
-        ? 'Agent Review 参数已更新，引擎将在数秒内自动重启（正在进行的回复可能中断一次）；'
-        : '';
       const orcaHint = result.orca?.pending === 'running'
         ? `Orca 正在运行，${result.settings.orcaTakeover === 'on' ? '接管' : '取消接管'}将在其退出后自动完成；`
         : (result.orca?.reason === 'foreign-override'
@@ -893,7 +957,7 @@
                 : (result.orca?.changed
                   ? `Orca 配置已${result.settings.orcaTakeover === 'on' ? '写入' : '移除'}；`
                   : '')))));
-      $('settingsHint').textContent = `已保存：${staleRuntime}${modeHint}${subagentHint}${officialModelsHint}${agentReviewHint}${retentionHint}${orcaHint}同步间隔与容错下一轮生效，日志上限下次后台启动生效`;
+      $('settingsHint').textContent = `已保存：${staleRuntime}${modeHint}${subagentHint}${officialModelsHint}${retentionHint}${orcaHint}同步间隔与容错下一轮生效，日志上限下次后台启动生效`;
       loadStatus({quiet: true});
       loadAgentCli({force: true});
       loadGrokCli({force: true});
@@ -2980,6 +3044,9 @@
     });
     $('settingsCard').addEventListener('toggle', renderSettingsState);
     $('agentReviewMode')?.addEventListener('change', syncAgentReviewControls);
+    $('agentReviewInstructionsReset')?.addEventListener('click', resetAgentReviewInstructions);
+    $('agentReviewInstructions')?.addEventListener('input', updateAgentReviewInstructionsHint);
+    $('saveAgentReview')?.addEventListener('click', saveAgentReviewSettings);
     initSettingTips();
     $('saveModelNames').addEventListener('click', saveModelNames);
     $('modelNamesCard').addEventListener('toggle', () => {
