@@ -129,6 +129,14 @@
               <option value="">（选择模型）</option>
             </select></label>
           </div>
+          <div class="setting">
+            <span class="label">Agent Review 上下文预算<span class="tip" role="button" tabindex="0" aria-label="Agent Review 上下文预算说明" data-tip="Magpie 模式下引擎发送给模型的 review 上下文上限：省约 50K token，标准约 100K，深入约 200K；实际值还会按所选模型的上下文窗口自动收敛。diff 与上下文文件会按相关度与改动量裁剪，选择更小的档位可降低占用与费用。">?</span></span>
+            <label class="field select" for="agentReviewBudget"><select id="agentReviewBudget" aria-label="Agent Review 上下文预算">
+              <option value="economy">省（约 50K token）</option>
+              <option value="standard">标准（约 100K token）</option>
+              <option value="deep">深入（约 200K token）</option>
+            </select></label>
+          </div>
         </div>
 
       </div>

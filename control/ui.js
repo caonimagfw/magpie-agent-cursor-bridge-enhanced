@@ -13,6 +13,11 @@
     stopped: {label: '已停止', kind: 'idle'}
   };
   const MODES = {default: '默认模式', lite: '轻量模式'};
+  const AGENT_REVIEW_BUDGETS = Object.freeze({
+    economy: '省（约 50K）',
+    standard: '标准（约 100K）',
+    deep: '深入（约 200K）'
+  });
 
   // Two different locks: `busy` is this page's own request, `serverBusy` is
   // the control server's exclusive job. The server lock is authoritative and
@@ -490,6 +495,8 @@
   function fillAgentReview(value) {
     const mode = value?.mode === 'magpie' ? 'magpie' : 'official';
     $('agentReviewMode').value = mode;
+    const budget = Object.hasOwn(AGENT_REVIEW_BUDGETS, value?.budget) ? value.budget : 'standard';
+    $('agentReviewBudget').value = budget;
     fillAgentReviewModels(value?.model || '');
     syncAgentReviewControls();
   }
@@ -815,7 +822,8 @@
     if ($('agentReviewMode')?.value) {
       body.agentReview = {
         mode: $('agentReviewMode').value,
-        model: $('agentReviewModel')?.value.trim() || ''
+        model: $('agentReviewModel')?.value.trim() || '',
+        budget: $('agentReviewBudget')?.value || 'standard'
       };
     }
     for (const key of ['refreshSeconds', 'gatewayGraceSeconds', 'logLimitMB', 'tracesRetentionDays', 'sessionsRetentionDays']) {

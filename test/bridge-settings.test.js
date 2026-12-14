@@ -11,6 +11,17 @@ const setup = (t) => {
   return dir;
 };
 
+test('agent review budget defaults to standard and rejects unknown values', (t) => {
+  const root = setup(t);
+  assert.equal(defaults.agentReview.budget, 'standard');
+  assert.equal(normalize({agentReview: {mode: 'magpie', model: 'group/opus'}}).agentReview.budget, 'standard');
+  assert.equal(normalize({agentReview: {mode: 'magpie', model: 'group/opus', budget: 'economy'}}).agentReview.budget, 'economy');
+  assert.equal(normalize({agentReview: {mode: 'magpie', model: 'group/opus', budget: 'huge'}}).agentReview.budget, 'standard');
+  assert.throws(() => write(root, {agentReview: {mode: 'magpie', model: 'group/opus', budget: 'huge'}}), /上下文预算/);
+  const saved = write(root, {agentReview: {mode: 'magpie', model: 'group/opus', budget: 'deep'}});
+  assert.equal(saved.agentReview.budget, 'deep');
+});
+
 test('missing or malformed bridge settings fall back to defaults', (t) => {
   const root = setup(t);
   assert.deepEqual(read(root), defaults);
@@ -21,7 +32,7 @@ test('missing or malformed bridge settings fall back to defaults', (t) => {
 test('out-of-range values fall back per key when read', (t) => {
   const root = setup(t);
   fs.writeFileSync(settingsFile(root), JSON.stringify({refreshSeconds: 30, gatewayGraceSeconds: 9999, logLimitMB: 8}));
-  assert.deepEqual(read(root), {runMode: 'default', subagentMode: 'async', orcaTakeover: 'on', grokTakeover: 'on', showOfficialModels: false, refreshSeconds: 30, gatewayGraceSeconds: defaults.gatewayGraceSeconds, logLimitMB: 8, tracesRetentionDays: defaults.tracesRetentionDays, sessionsRetentionDays: defaults.sessionsRetentionDays, modelNames: {}, modelOrder: [], modelHidden: [], modelEndpoints: {}, agentReview: {mode: 'official', model: ''}});
+  assert.deepEqual(read(root), {runMode: 'default', subagentMode: 'async', orcaTakeover: 'on', grokTakeover: 'on', showOfficialModels: false, refreshSeconds: 30, gatewayGraceSeconds: defaults.gatewayGraceSeconds, logLimitMB: 8, tracesRetentionDays: defaults.tracesRetentionDays, sessionsRetentionDays: defaults.sessionsRetentionDays, modelNames: {}, modelOrder: [], modelHidden: [], modelEndpoints: {}, agentReview: {mode: 'official', model: '', budget: 'standard'}});
 });
 
 test('official models are off by default and validated strictly', (t) => {
@@ -77,7 +88,7 @@ test('writes validate strictly, round-trip and keep the file private', (t) => {
   const root = setup(t);
   assert.throws(() => write(root, {refreshSeconds: 1}), /5–300/);
   const saved = write(root, {runMode: 'lite', subagentMode: 'sync', refreshSeconds: 30, gatewayGraceSeconds: 120, logLimitMB: 8});
-  assert.deepEqual(saved, {runMode: 'lite', subagentMode: 'sync', orcaTakeover: 'on', grokTakeover: 'on', showOfficialModels: false, refreshSeconds: 30, gatewayGraceSeconds: 120, logLimitMB: 8, tracesRetentionDays: defaults.tracesRetentionDays, sessionsRetentionDays: defaults.sessionsRetentionDays, modelNames: {}, modelOrder: [], modelHidden: [], modelEndpoints: {}, agentReview: {mode: 'official', model: ''}});
+  assert.deepEqual(saved, {runMode: 'lite', subagentMode: 'sync', orcaTakeover: 'on', grokTakeover: 'on', showOfficialModels: false, refreshSeconds: 30, gatewayGraceSeconds: 120, logLimitMB: 8, tracesRetentionDays: defaults.tracesRetentionDays, sessionsRetentionDays: defaults.sessionsRetentionDays, modelNames: {}, modelOrder: [], modelHidden: [], modelEndpoints: {}, agentReview: {mode: 'official', model: '', budget: 'standard'}});
   assert.deepEqual(read(root), saved);
   if (process.platform !== 'win32') assert.equal(fs.statSync(settingsFile(root)).mode & 0o777, 0o600);
   assert.deepEqual(normalize({}), defaults);
