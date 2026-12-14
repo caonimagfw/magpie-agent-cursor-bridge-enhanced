@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.74（修复 Read 图片工具卡片裂图）
+
+- **问题**：Agent 通过 `Read` 读取本地图片/截图后，模型能看到图并作答，但 Grok Build 聊天窗口里的工具卡片显示裂图（issue #28）。根因是引擎只把图片写入本地 `bridge.db`，随后把工具结果改写成引用式 `DataBlobId`，却从未通过 `SetBlobArgs` 同步给客户端；渲染时 `getSessionBlobs` 查不到 Blob，重试后回退 `mg-media://` fetch 触发 CSP/CORS 拦截。
+- **修复（引擎 0.2.27）**：Read 图片 Blob 先经 `BlobSynchronizer::persist` 同步给客户端，成功后才改写为 `DataBlobId`；同步失败保留内联图片字节并记录 warn，不再让裂图升级为整轮 Run 失败。checkpoint Step 同步补充 `BlobEdge`，防止 `clear_statistics` 误回收仍被 Turn 引用的图片。
+- **可观测性**：同步成功记录 `synchronized Read-tool image Blob to Cursor`（路径、字节数、BlobID）。
+- **验证**：引擎新增 `read_image_blob_sync` 集成测试 3 条（同步 + 父边、客户端拒绝同步时降级、同一图片重复读取只同步一次）；Grok Build 3.34.19 实机对照，修复前客户端只有 BlobID 引用，修复后同步成功且卡片可渲染。
+- **引擎**：升级至 0.2.27，五平台重建，`engineAssets` 指向 `v0.2.74`。
+- 版本号升至 0.2.74。
+
 ## 0.2.73（Remote-SSH 窗口的 Agent 经本机 Magpie 推理）
 
 - **Remote-SSH 本机路由（PR #27，感谢 @blacker521）**：桥接连接后把缺省或为 `auto` 的 `cursorAgentHost.remoteInferenceRoute` 临时设为 `always`，远端 Agent Host 通过编辑器已有连接把 AgentService 请求交回本机，再由本机代理转给 Magpie；文件操作与终端命令仍在远程工作区执行，无需在服务器安装 Magpie 或做反向端口转发。
