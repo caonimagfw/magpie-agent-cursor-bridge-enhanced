@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.75（Agent Review 上下文降占与裁剪）
+
+- **问题**：启用 Magpie 模式后，单次 Agent Review 的上下文占用达到 169K/200K token、缓存命中 0%（issue #26 用户反馈）。根因是引擎输入预算写死 `600K` 字符且不感知模型窗口，每次必然吃满；同时 diff 从文件头硬切、context 文件全量附带，多轮之间也没有利用前缀缓存。
+- **预算（引擎 0.2.28）**：输入改为模型窗口感知的 token 预算，默认 100K；按「窗口 − 输出预留 − 工具预留」收敛，小窗口同步缩小预留，不再生成空 review；下发 provider 的 `max_tokens` 与预算使用同一个输出预留，避免 input + output 超窗。
+- **裁剪**：diff 按改动行数降序，并为 context 预留 25% 预算；跳过 lock 文件、生成代码、vendored 与构建目录（含仓库根目录）；context 只保留 diff 引用的源码，diff 已完整包含的不再重复；被引用文件按 diff hunk 行号 ±40 行切片（纯删除 hunk 用旧行号锚点），替代头部字节硬切。
+- **缓存**：Anthropic 请求同时标记首条 user（稳定的 review 前缀）与最新 user，多轮 review 的第二轮可复用首轮前缀；此前只标记最新消息，大前缀无法命中。
+- **工具降级**：客户端拒绝执行 read/grep/ls 后记忆 1 小时，后续 review 首轮直接要求最终结论；仍保留一次纠正机会，避免模型不配合时返回空报告。工具结果单条上限 24K 字符、整轮累计 48K 字符。
+- **可观测性**：新增 `bugbot review input rendered` 日志，记录估算 token 与 diff/context 的保留、过滤、截断、去重数量，便于按真实仓库校准预算。
+- **验证**：引擎 200 项单测与 3 项 Agent Review 集成测试通过，严格 clippy 无警告。
+- **引擎**：升级至 0.2.28，五平台重建，`engineAssets` 指向 `v0.2.75`。
+- 版本号升至 0.2.75。
+
 ## 0.2.74（修复 Read 图片工具卡片裂图）
 
 - **问题**：Agent 通过 `Read` 读取本地图片/截图后，模型能看到图并作答，但 Grok Build 聊天窗口里的工具卡片显示裂图（issue #28）。根因是引擎只把图片写入本地 `bridge.db`，随后把工具结果改写成引用式 `DataBlobId`，却从未通过 `SetBlobArgs` 同步给客户端；渲染时 `getSessionBlobs` 查不到 Blob，重试后回退 `mg-media://` fetch 触发 CSP/CORS 拦截。
