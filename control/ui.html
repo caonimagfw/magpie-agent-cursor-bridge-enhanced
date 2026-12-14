@@ -79,6 +79,15 @@
               <option value="sync">同步阻塞</option>
             </select></label>
           </div>
+          <div class="setting">
+            <span class="label">请求协议选择<span class="tip" role="button" tabindex="0" aria-label="请求协议选择说明" data-tip="控制 Grok Build 经本地代理使用的 HTTP 协议，同时兼容新旧版本：桥接按所选值写入 cursor.general.disableHttp2 / disableHttp1SSE 设置（旧版扩展宿主 Agent Host 直接读取；3.34+ 换算为 grok-agents daemon 的 --http-compatibility 启动参数），引擎也据此决定 GetServerConfig 是否强制 HTTP/1.1。「自动」不改写这两个设置、也不强制服务端配置，完全跟随 Grok Build 默认协议（3.34.19 实测为 HTTP/2）；协议协商失败时客户端仍会自动回退到 HTTP/1.1，桥接同时兼容 HTTP/1.0/1.1/2 三种路径。显式选择 HTTP/1.1 可作为兜底（SSE）；HTTP/1.0 走轮询（旧版客户端不支持轮询时会自然回退到 HTTP/1.1 SSE）；HTTP/2 写入设置并解除引擎强制，经本地代理与引擎的双向流直连 h2。切换会重启引擎，且 Grok Build 只在启动 Agent Host 时读取协议：请完全退出并重启 Grok Build 后生效（仅重载窗口不够），当前对话可能中断一次。">?</span></span>
+            <label class="field select" for="httpProtocol"><select id="httpProtocol" aria-label="请求协议选择">
+              <option value="auto">自动（跟随 Grok Build 默认）</option>
+              <option value="http1.1">HTTP/1.1（SSE，兜底）</option>
+              <option value="http1.0">HTTP/1.0（轮询）</option>
+              <option value="http2">HTTP/2</option>
+            </select></label>
+          </div>
         </div>
       </div>
 

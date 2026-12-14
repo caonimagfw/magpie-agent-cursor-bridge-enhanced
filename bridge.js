@@ -231,7 +231,7 @@ if(command==='status') {
     // status.json always advertises the configured mode, so the control panel
     // can tell "saved but not yet applied" apart from the running engine's mode.
     publish:(state,extra)=>status(state,extra),
-    applyProxy:proxy=>applyProxy(settings,file('settings-journal.json'),proxy),
+    applyProxy:proxy=>applyProxy(settings,file('settings-journal.json'),proxy,readBridgeSettings(root).httpProtocol||'auto'),
     restoreProxy:()=>restoreProxy(file('settings-journal.json')),
     // Automatic retention runs online: it batches deletes and never stops the
     // engine or vacuums. It runs in a worker process because Bun's SQLite is
@@ -246,8 +246,8 @@ if(command==='status') {
     }),
     onPrune:result=>atomic(file('retention.json'),JSON.stringify(result,null,2)),
     reconcileOrca:({takeover})=>applyOrcaTakeover(takeover),
-    spawnEngine:({mode,subagentMode,showOfficialModels,preferredProxyPort:port})=>spawn(platform.enginePathFor(packageDir),[file('effective.json')],{
-      env:withLoopbackNoProxy({...process.env,CURSOR_BYOK_DATA_DIR:file('data'),CURSOR_BRIDGE_RUN_MODE:mode,CURSOR_BRIDGE_SUBAGENT_MODE:subagentMode,CURSOR_BRIDGE_OFFICIAL_MODELS:showOfficialModels?'1':'0',...(port?{CURSOR_BRIDGE_PROXY_PORT:port}:{})}),stdio:['pipe','pipe','pipe'],windowsHide:true
+    spawnEngine:({mode,subagentMode,showOfficialModels,httpProtocol,preferredProxyPort:port})=>spawn(platform.enginePathFor(packageDir),[file('effective.json')],{
+      env:withLoopbackNoProxy({...process.env,CURSOR_BYOK_DATA_DIR:file('data'),CURSOR_BRIDGE_RUN_MODE:mode,CURSOR_BRIDGE_SUBAGENT_MODE:subagentMode,CURSOR_BRIDGE_OFFICIAL_MODELS:showOfficialModels?'1':'0',CURSOR_BRIDGE_HTTP_PROTOCOL:httpProtocol||'auto',...(port?{CURSOR_BRIDGE_PROXY_PORT:port}:{})}),stdio:['pipe','pipe','pipe'],windowsHide:true
     }),
     // Native diagnostics can contain request information; keep them in a private local file.
     onEngineStderr:appendEngineLog,

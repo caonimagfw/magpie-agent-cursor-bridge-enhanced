@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.77（请求协议选择与 HTTP/1.0 / HTTP/1.1 / HTTP/2 全兼容）
+
+- **修复（控制台「请求协议」显示未检测到）**：旧检测只查找 `Cursor Agent Host Network*.log`，Cursor 3.34.19 已改为写入 `Cursor Structured Logs.log` 的结构化 JSON（`Transports rebuilt` 的 `mode` / `http1Reason`）与 `grok-agents` daemon 日志。现在优先解析结构化日志，其次 daemon 日志的 `--http-compatibility`，最后回退旧网络日志；控制台显示实际协议、原因、数据来源与「控制台请求协议选择」。
+- **新增（请求协议选择）**：控制台「可编辑参数 → 运行与引擎」新增「请求协议选择」下拉，默认「自动（跟随 Grok Build 默认，不改写设置）」，可选 HTTP/1.1（SSE，兜底）/ HTTP/1.0（轮询）/ HTTP/2。显式档位按同一对 Cursor 设置写入 `cursor.general.disableHttp2` / `disableHttp1SSE`（新旧客户端共用）；「自动」不改写两键、释放旧桥接写入的键，并让引擎 `GetServerConfig` 跟随客户端默认（3.34.19 实测为 HTTP/2），协商失败时客户端仍回退 HTTP/1.1 SSE。切换会重启引擎，并提示完全退出重启 Grok Build。
+- **引擎 0.2.31（三协议与新旧版本）**：
+  - HTTP/1.0：实现 `AgentService/RunPoll` 本地长轮询（`BidiPollResponse` 十六进制数据、跨 poll 连续 `seqno`、`eof`），上游 run 保持转发；
+  - HTTP/2：实现 `AgentService/Run` Connect 双向流本地接管（增量拆帧、gzip 压缩帧解压、首帧模型判定本地/上游，官方模型保留原始前缀透传）；内置 `hudsucker` 补丁保留上游 HTTP/2，不再强行降级 HTTP/1.1；
+  - Agent Review：新增 `StreamBugBotAgentic`（h2 bidi）与 `StreamBugBotAgenticPoll` 本地入口；
+  - `GetServerConfig` 随 `CURSOR_BRIDGE_HTTP_PROTOCOL` 决定是否解除 `FORCE_ALL_DISABLED`：`auto` / `http2` 解除，`http1.1` / `http1.0` 及未设置时保持强制 HTTP/1.1 兜底。
+- **兼容性**：旧版客户端（≤3.33）沿用 `disableHttp2`，HTTP/1.0 档位会自动回退 HTTP/1.1 SSE；3.34+ 由扩展换算 `--http-compatibility`。原有 HTTP/1.1 SSE 路径与 issue #26/#28 修复保持不变。
+- **验证**：引擎全量测试通过（新增 Connect 拆帧/解压、h2 Run 本地与上游、RunPoll 本地/上游端到端、Agent Review 轮询与 GetServerConfig 档位用例）；插件全量测试通过（新增协议检测、设置映射、控制台校验与 supervisor 重启用例）；本机真机实测覆盖自动、HTTP/1.1、HTTP/1.0（轮询）、HTTP/2（双向流）与协议检测显示。
+- **引擎**：升级至 0.2.31，`engineAssets` 指向 `v0.2.77`。
+- 版本号升至 0.2.77。
+
 ## 0.2.76（Agent Review 上下文修复、预算档位与自定义提示词）
 
 - **修复（上下文去重过激）**：0.2.75 实机 review 中，247 个上下文文件因「diff 已完整包含」被全部跳过，输入只剩 8.7K 的 hunk，模型随即请求 `read`。diff 实际只含 hunk 行，未改动的上下文仍然重要。引擎 0.2.29 取消整份去重，上下文统一按 hunk 行号 ±20 行切片，并限制在输入预算的 40% 内；实测输入约 30–50K，仍远低于旧版 169K。

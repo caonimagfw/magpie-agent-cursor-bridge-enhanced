@@ -295,11 +295,15 @@ test('control settings validate and are written to the bridge root', async (t) =
   assert.equal(badOrca.status, 400);
   assert.match(badOrca.body, /接管 Orca 需为 on 或 off/);
 
+  const badProtocol = await request(port, {method: 'POST', path: '/api/settings', headers, body: JSON.stringify({httpProtocol: 'http3'})});
+  assert.equal(badProtocol.status, 400);
+  assert.match(badProtocol.body, /请求协议选择需为/);
+
   const badName = await request(port, {method: 'POST', path: '/api/settings', headers, body: JSON.stringify({modelNames: {'group/opus': 'x'.repeat(81)}})});
   assert.equal(badName.status, 400);
   assert.match(badName.body, /80 个字符/);
 
-  const expected = {runMode: 'lite', subagentMode: 'sync', orcaTakeover: 'off', grokTakeover: 'on', showOfficialModels: false, refreshSeconds: 20, gatewayGraceSeconds: 90, logLimitMB: 6, tracesRetentionDays: 14, sessionsRetentionDays: 30, modelNames: {'group/opus': 'Opus 4.5'}, modelOrder: ['group/sonnet', 'group/opus'], modelHidden: ['group/sonnet'], modelEndpoints: {'group/opus': 'chat'}, agentReview: {mode: 'official', model: '', budget: 'standard', instructions: ''}};
+  const expected = {runMode: 'lite', subagentMode: 'sync', orcaTakeover: 'off', grokTakeover: 'on', showOfficialModels: false, httpProtocol: 'auto', refreshSeconds: 20, gatewayGraceSeconds: 90, logLimitMB: 6, tracesRetentionDays: 14, sessionsRetentionDays: 30, modelNames: {'group/opus': 'Opus 4.5'}, modelOrder: ['group/sonnet', 'group/opus'], modelHidden: ['group/sonnet'], modelEndpoints: {'group/opus': 'chat'}, agentReview: {mode: 'official', model: '', budget: 'standard', instructions: ''}};
   const good = await request(port, {method: 'POST', path: '/api/settings', headers, body: JSON.stringify(expected)});
   assert.equal(good.status, 200);
   assert.deepEqual(JSON.parse(good.body).settings, expected);
@@ -317,6 +321,13 @@ test('control settings validate and are written to the bridge root', async (t) =
   assert.deepEqual(merged.modelNames, expected.modelNames);
   assert.deepEqual(merged.modelHidden, expected.modelHidden);
   assert.deepEqual(merged.modelEndpoints, expected.modelEndpoints);
+
+  const protocol = await request(port, {method: 'POST', path: '/api/settings', headers, body: JSON.stringify({httpProtocol: 'http2'})});
+  assert.equal(protocol.status, 200);
+  assert.equal(JSON.parse(protocol.body).settings.httpProtocol, 'http2');
+  const savedProtocol = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(savedProtocol.httpProtocol, 'http2');
+  assert.equal(savedProtocol.refreshSeconds, 25, 'unrelated settings survive a protocol-only save');
 });
 
 test('update check forces past the cache', async (t) => {

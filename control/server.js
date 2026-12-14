@@ -5,7 +5,7 @@ import http from 'node:http';
 import {execFile, spawn} from 'node:child_process';
 import {randomBytes, timingSafeEqual} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
-import {read as readBridgeSettings, write as writeBridgeSettings, defaults as bridgeDefaults, rules as bridgeRules, modes as bridgeModes, subagentModes as bridgeSubagentModes, takeoverModes as bridgeTakeoverModes, settingsFile} from '../lib/bridge-settings.js';
+import {read as readBridgeSettings, write as writeBridgeSettings, defaults as bridgeDefaults, rules as bridgeRules, modes as bridgeModes, subagentModes as bridgeSubagentModes, takeoverModes as bridgeTakeoverModes, httpProtocols as bridgeHttpProtocols, settingsFile} from '../lib/bridge-settings.js';
 import {atomic, restoreProxy} from '../lib/settings.js';
 import {cursorCompatibility, compareVersions} from '../lib/compatibility.js';
 import {cursorNetworkFor} from '../lib/cursor-network.js';
@@ -307,6 +307,7 @@ async function runMagpieConnect(model) {
 
 async function overview(repoRoot, port) {
   const p = paths(repoRoot);
+  const settings = readBridgeSettings(p.root);
   const installation = readJson(p.installation);
   const runtime = readJson(p.status);
   const supervisorPid = readPid(p.supervisorPid);
@@ -359,17 +360,19 @@ async function overview(repoRoot, port) {
       const version = platform.current.cursorVersion(p.home);
       return {version, ...cursorCompatibility(version)};
     })(),
-    // Why Cursor currently speaks HTTP/1.1 (server policy vs client setting).
-    // null when Cursor has not written its Agent Host network log yet.
-    cursorNetwork: cursorNetworkFor(p.home),
+    // Actual Grok Build transport mode and why (new structured logs, the
+    // grok-agents daemon log, then the legacy Agent Host network log). null
+    // when none of those logs has a record yet.
+    cursorNetwork: cursorNetworkFor(p.home, platform.platform, process.env),
     database: stat(p.database),
     retention: readJson(p.retention),
     settings: {
-      values: readBridgeSettings(p.root),
+      values: settings,
       defaults: bridgeDefaults,
       rules: bridgeRules,
       modes: bridgeModes,
       subagentModes: bridgeSubagentModes,
+      httpProtocols: bridgeHttpProtocols,
       file: p.settings
     },
     paths: {
@@ -1249,7 +1252,7 @@ export function createControlServer({
 
       if (req.method === 'GET' && url.pathname === '/api/settings') {
         const p = paths(repoRoot);
-        return sendJson(res, 200, {ok: true, settings: readBridgeSettings(p.root), defaults: bridgeDefaults, rules: bridgeRules, modes: bridgeModes, subagentModes: bridgeSubagentModes, takeoverModes: bridgeTakeoverModes, file: p.settings});
+        return sendJson(res, 200, {ok: true, settings: readBridgeSettings(p.root), defaults: bridgeDefaults, rules: bridgeRules, modes: bridgeModes, subagentModes: bridgeSubagentModes, takeoverModes: bridgeTakeoverModes, httpProtocols: bridgeHttpProtocols, file: p.settings});
       }
 
       if (req.method === 'POST' && url.pathname === '/api/settings') {

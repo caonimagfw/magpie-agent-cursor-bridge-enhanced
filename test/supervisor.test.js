@@ -110,7 +110,7 @@ test('a failing restore during shutdown still publishes stopped',async()=>{
 test('a valid connection starts the engine and publishes the proxy',async()=>{
   const h=harness({maxTicks:1});
   await h.supervisor.run();
-  assert.deepEqual(h.state.spawns,[{mode:'default',subagentMode:'async',showOfficialModels:false,preferredProxyPort:''}]);
+  assert.deepEqual(h.state.spawns,[{mode:'default',subagentMode:'async',showOfficialModels:false,httpProtocol:'auto',preferredProxyPort:''}]);
   const connected=h.state.publishes.find(entry=>entry.state==='connected');
   assert.ok(connected);
   assert.equal(connected.mode,'default');
@@ -178,6 +178,17 @@ test('an official-models toggle restarts the engine once',async()=>{
   assert.equal(h.state.children[0].kills.length,1,'the old engine stops before the new one starts');
   const connected=h.state.publishes.filter(entry=>entry.state==='connected').at(-1);
   assert.equal(connected.engineOfficialModels,true);
+});
+
+test('a request protocol change restarts the engine once with the new protocol',async()=>{
+  let calls=0;
+  const h=harness({
+    isEnding:(state)=>state.spawns.length>=2,
+    configure:()=>({...BASE_SETTINGS,httpProtocol:calls++===0?'auto':'http2'})
+  });
+  await h.supervisor.run();
+  assert.deepEqual(h.state.spawns.map(entry=>entry.httpProtocol),['auto','http2']);
+  assert.equal(h.state.children[0].kills.length,1,'the old engine stops before the new one starts');
 });
 
 test('a display-name change hot-swaps the catalogue without restarting',async()=>{

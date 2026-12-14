@@ -13,6 +13,17 @@
     stopped: {label: '已停止', kind: 'idle'}
   };
   const MODES = {default: '默认模式', lite: '轻量模式'};
+  const HTTP_PROTOCOLS = {
+    auto: '自动（跟随 Grok Build 默认，不改写设置）',
+    'http1.1': 'HTTP/1.1（SSE，兜底）',
+    'http1.0': 'HTTP/1.0（轮询）',
+    http2: 'HTTP/2'
+  };
+  const NETWORK_SOURCES = {
+    'cursor-structured-log': 'Cursor 结构化日志',
+    'daemon-log': 'grok-agents daemon 日志',
+    'legacy-network-log': '旧版 Agent Host 网络日志'
+  };
   const AGENT_REVIEW_BUDGETS = Object.freeze({
     economy: '省（约 50K）',
     standard: '标准（约 100K）',
@@ -440,9 +451,19 @@ Rules:
     // it the console would have to guess whether the proxy settings or Cursor
     // itself forced the downgrade.
     const network = overview.cursorNetwork;
+    const configuredProtocol = overview.settings?.values?.httpProtocol || 'auto';
+    const configuredProtocolLabel = HTTP_PROTOCOLS[configuredProtocol] || configuredProtocol;
+    const expectedProtocol = configuredProtocol === 'http1.1' ? 'http1_sse'
+      : configuredProtocol === 'http1.0' ? 'http1_poll'
+      : configuredProtocol === 'http2' ? 'http2'
+      : null;
+    const protocolMismatch = !!(network && expectedProtocol && network.protocol && network.protocol !== expectedProtocol);
     const networkText = network?.label || '未检测到';
-    const networkTitle = network?.detail
-      || 'Grok Build 尚未写入 Agent Host 网络日志；启动并完全重启一次 Grok Build 后，这里会显示实际协议与原因。';
+    const networkSource = network?.source ? `数据来源：${NETWORK_SOURCES[network.source] || network.source}` : '';
+    const networkTitle = `${network?.detail
+      || '尚未读到 Grok Build 的协议日志（支持 3.34+ 结构化日志、grok-agents daemon 日志与旧版 Agent Host 网络日志）；启动并完全重启一次 Grok Build 后，这里会显示实际协议与原因。'}`
+      + ` 控制台「请求协议选择」：${configuredProtocolLabel}。${networkSource ? ` ${networkSource}。` : ''}`
+      + (protocolMismatch ? ' 当前实际协议与所选协议不一致：请完全退出并重启 Grok Build（仅重载窗口不够）。' : '');
 
     const grid = $('overview');
     grid.replaceChildren(
@@ -453,7 +474,7 @@ Rules:
       }),
       item('Grok Build', cursorText, {tone: cursor?.version && !cursor.tested ? 'warn' : '', title: cursor?.hint || ''}),
       item('请求协议', networkText, {
-        tone: network?.reason === 'client_session_fallback' ? 'warn' : '',
+        tone: network?.reason === 'client_session_fallback' || protocolMismatch ? 'warn' : '',
         title: networkTitle
       }),
       item('运行模式', `${engineModeText}${switching ? ' · 切换中' : ''}`, {tone: switching ? 'warn' : ''}),
@@ -500,6 +521,7 @@ Rules:
   function fillSettings(values) {
     if (values?.runMode !== undefined) $('runMode').value = values.runMode;
     if (values?.subagentMode !== undefined) $('subagentMode').value = values.subagentMode;
+    if (values?.httpProtocol !== undefined) $('httpProtocol').value = values.httpProtocol;
     if (values?.orcaTakeover !== undefined) $('orcaTakeover').value = values.orcaTakeover;
     if (values?.showOfficialModels !== undefined) $('showOfficialModels').value = values.showOfficialModels ? 'on' : 'off';
     fillAgentReview(values?.agentReview);
@@ -875,6 +897,7 @@ Rules:
     event.preventDefault();
     const beforeMode = lastOverview?.settings?.values?.runMode;
     const beforeSubagentMode = lastOverview?.settings?.values?.subagentMode;
+    const beforeHttpProtocol = lastOverview?.settings?.values?.httpProtocol;
     const beforeOfficialModels = lastOverview?.settings?.values?.showOfficialModels;
     const beforeTraces = lastOverview?.settings?.values?.tracesRetentionDays;
     const beforeSessions = lastOverview?.settings?.values?.sessionsRetentionDays;
@@ -885,7 +908,7 @@ Rules:
     // only the fields that actually carry a value; the rest keep the value
     // already stored in bridge-settings.json.
     const body = {};
-    for (const key of ['runMode', 'subagentMode', 'orcaTakeover']) {
+    for (const key of ['runMode', 'subagentMode', 'orcaTakeover', 'httpProtocol']) {
       if ($(key).value) body[key] = $(key).value;
     }
     if ($('showOfficialModels').value === 'on' || $('showOfficialModels').value === 'off') {
@@ -930,6 +953,9 @@ Rules:
       const subagentHint = beforeSubagentMode && beforeSubagentMode !== result.settings.subagentMode
         ? '子代理模式已变更，引擎将在数秒内自动重启，下一次 Task 调用生效；'
         : '';
+      const httpProtocolHint = beforeHttpProtocol !== undefined && beforeHttpProtocol !== result.settings.httpProtocol
+        ? `请求协议选择已变更（${HTTP_PROTOCOLS[result.settings.httpProtocol] || result.settings.httpProtocol}）：引擎将在数秒内自动重启；请完全退出并重启 Grok Build 后生效（仅重载窗口不够），当前对话可能中断一次；`
+        : '';
       const officialModelsHint = beforeOfficialModels !== undefined && beforeOfficialModels !== result.settings.showOfficialModels
         ? (result.settings.showOfficialModels
           ? '已开启 Grok Build 官方模型：引擎将在数秒内自动重启并合并官方目录（正在生成的回复可能中断一次）；若模型菜单没有变化，请重新打开模型选择器，仍不生效时重启一次 Grok Build；'
@@ -957,7 +983,7 @@ Rules:
                 : (result.orca?.changed
                   ? `Orca 配置已${result.settings.orcaTakeover === 'on' ? '写入' : '移除'}；`
                   : '')))));
-      $('settingsHint').textContent = `已保存：${staleRuntime}${modeHint}${subagentHint}${officialModelsHint}${retentionHint}${orcaHint}同步间隔与容错下一轮生效，日志上限下次后台启动生效`;
+      $('settingsHint').textContent = `已保存：${staleRuntime}${modeHint}${subagentHint}${httpProtocolHint}${officialModelsHint}${retentionHint}${orcaHint}同步间隔与容错下一轮生效，日志上限下次后台启动生效`;
       loadStatus({quiet: true});
       loadAgentCli({force: true});
       loadGrokCli({force: true});

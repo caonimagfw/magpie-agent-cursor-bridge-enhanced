@@ -265,3 +265,70 @@ test('malformed settings stay intact and retain crash recovery journal',t=>{
  assert.throws(()=>restoreProxy(j),/invalid/);assert.ok(fs.existsSync(j));assert.equal(fs.readFileSync(s,'utf8'),'{"broken"');
 });
 test('recovery is idempotent',t=>{const [s,j]=setup(t);applyProxy(s,j,'http://127.0.0.1:1234');restoreProxy(j);assert.deepEqual(restoreProxy(j),[]);});
+
+test('auto protocol leaves Cursor protocol keys alone and retires old bridge pins', t => {
+  const [s,j]=setup(t);
+  const original={'editor.fontSize':16,'cursor.general.disableHttp2':false};
+  const applied={...original,'http.proxy':'http://127.0.0.1:1234','http.proxySupport':'on','cursor.general.disableHttp2':true,'http.experimental.systemCertificatesV2':true,'http.noProxy':[]};
+  fs.writeFileSync(s,JSON.stringify(applied));
+  fs.writeFileSync(j,JSON.stringify({settings:s,entries:{
+    'http.proxy':{before:{exists:false},applied:{exists:true,value:'http://127.0.0.1:1234'}},
+    'http.proxySupport':{before:{exists:false},applied:{exists:true,value:'on'}},
+    'cursor.general.disableHttp2':{before:{exists:true,value:false},applied:{exists:true,value:true}},
+    'http.experimental.systemCertificatesV2':{before:{exists:false},applied:{exists:true,value:true}},
+    'http.noProxy':{before:{exists:false},applied:{exists:true,value:[]}}
+  },originalText:JSON.stringify(original),appliedText:JSON.stringify(applied)}));
+  applyProxy(s,j,'http://127.0.0.1:1234','auto');
+  assert.equal(document(s).data['cursor.general.disableHttp2'],false,'auto restores the user value');
+  assert.ok(!('cursor.general.disableHttp1SSE' in document(s).data));
+  assert.ok(!('cursor.general.disableHttp2' in JSON.parse(fs.readFileSync(j,'utf8')).entries));
+  assert.deepEqual(restoreProxy(j),[]);
+  assert.deepEqual(document(s).data,original);
+});
+
+test('explicit protocols pin both Cursor keys and restore the original JSONC', t => {
+  const expectations={
+    'http1.1':{'cursor.general.disableHttp2':true,'cursor.general.disableHttp1SSE':false},
+    'http1.0':{'cursor.general.disableHttp2':true,'cursor.general.disableHttp1SSE':true},
+    http2:{'cursor.general.disableHttp2':false,'cursor.general.disableHttp1SSE':false}
+  };
+  for(const [protocol,keys] of Object.entries(expectations)) {
+    const [s,j]=setup(t);
+    const original='{\n // keep me\n "editor.fontSize": 16,\n}\n';
+    fs.writeFileSync(s,original);
+    applyProxy(s,j,'http://127.0.0.1:1234',protocol);
+    const data=document(s).data;
+    for(const [key,value] of Object.entries(keys)) assert.equal(data[key],value,`${protocol} ${key}`);
+    assert.deepEqual(restoreProxy(j),[]);
+    assert.equal(fs.readFileSync(s,'utf8'),original,`${protocol} restores JSONC verbatim`);
+  }
+});
+
+test('switching protocol modes rewrites both keys and still restores the original', t => {
+  const [s,j]=setup(t);
+  fs.writeFileSync(s,'{"editor.fontSize":16}');
+  applyProxy(s,j,'http://127.0.0.1:1234','http1.1');
+  assert.deepEqual(document(s).data['cursor.general.disableHttp2'],true);
+  assert.deepEqual(document(s).data['cursor.general.disableHttp1SSE'],false);
+  applyProxy(s,j,'http://127.0.0.1:1234','http1.0');
+  assert.deepEqual(document(s).data['cursor.general.disableHttp2'],true);
+  assert.deepEqual(document(s).data['cursor.general.disableHttp1SSE'],true);
+  applyProxy(s,j,'http://127.0.0.1:1234','http2');
+  assert.deepEqual(document(s).data['cursor.general.disableHttp2'],false);
+  assert.deepEqual(document(s).data['cursor.general.disableHttp1SSE'],false);
+  applyProxy(s,j,'http://127.0.0.1:1234','auto');
+  assert.ok(!('cursor.general.disableHttp2' in document(s).data));
+  assert.ok(!('cursor.general.disableHttp1SSE' in document(s).data));
+  assert.deepEqual(restoreProxy(j),[]);
+  assert.deepEqual(document(s).data,{'editor.fontSize':16});
+});
+
+test('an externally edited protocol key pauses until the user disconnects', t => {
+  const [s,j]=setup(t);
+  fs.writeFileSync(s,'{}');
+  applyProxy(s,j,'http://127.0.0.1:1234','http2');
+  const data=document(s).data;
+  data['cursor.general.disableHttp2']=true;
+  fs.writeFileSync(s,JSON.stringify(data));
+  assert.throws(()=>applyProxy(s,j,'http://127.0.0.1:1234','http2'),/cursor\.general\.disableHttp2/);
+});

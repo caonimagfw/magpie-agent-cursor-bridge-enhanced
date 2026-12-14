@@ -41,7 +41,7 @@ test('missing or malformed bridge settings fall back to defaults', (t) => {
 test('out-of-range values fall back per key when read', (t) => {
   const root = setup(t);
   fs.writeFileSync(settingsFile(root), JSON.stringify({refreshSeconds: 30, gatewayGraceSeconds: 9999, logLimitMB: 8}));
-  assert.deepEqual(read(root), {runMode: 'default', subagentMode: 'async', orcaTakeover: 'on', grokTakeover: 'on', showOfficialModels: false, refreshSeconds: 30, gatewayGraceSeconds: defaults.gatewayGraceSeconds, logLimitMB: 8, tracesRetentionDays: defaults.tracesRetentionDays, sessionsRetentionDays: defaults.sessionsRetentionDays, modelNames: {}, modelOrder: [], modelHidden: [], modelEndpoints: {}, agentReview: {mode: 'official', model: '', budget: 'standard', instructions: ''}});
+  assert.deepEqual(read(root), {runMode: 'default', subagentMode: 'async', orcaTakeover: 'on', grokTakeover: 'on', showOfficialModels: false, httpProtocol: 'auto', refreshSeconds: 30, gatewayGraceSeconds: defaults.gatewayGraceSeconds, logLimitMB: 8, tracesRetentionDays: defaults.tracesRetentionDays, sessionsRetentionDays: defaults.sessionsRetentionDays, modelNames: {}, modelOrder: [], modelHidden: [], modelEndpoints: {}, agentReview: {mode: 'official', model: '', budget: 'standard', instructions: ''}});
 });
 
 test('official models are off by default and validated strictly', (t) => {
@@ -97,7 +97,7 @@ test('writes validate strictly, round-trip and keep the file private', (t) => {
   const root = setup(t);
   assert.throws(() => write(root, {refreshSeconds: 1}), /5–300/);
   const saved = write(root, {runMode: 'lite', subagentMode: 'sync', refreshSeconds: 30, gatewayGraceSeconds: 120, logLimitMB: 8});
-  assert.deepEqual(saved, {runMode: 'lite', subagentMode: 'sync', orcaTakeover: 'on', grokTakeover: 'on', showOfficialModels: false, refreshSeconds: 30, gatewayGraceSeconds: 120, logLimitMB: 8, tracesRetentionDays: defaults.tracesRetentionDays, sessionsRetentionDays: defaults.sessionsRetentionDays, modelNames: {}, modelOrder: [], modelHidden: [], modelEndpoints: {}, agentReview: {mode: 'official', model: '', budget: 'standard', instructions: ''}});
+  assert.deepEqual(saved, {runMode: 'lite', subagentMode: 'sync', orcaTakeover: 'on', grokTakeover: 'on', showOfficialModels: false, httpProtocol: 'auto', refreshSeconds: 30, gatewayGraceSeconds: 120, logLimitMB: 8, tracesRetentionDays: defaults.tracesRetentionDays, sessionsRetentionDays: defaults.sessionsRetentionDays, modelNames: {}, modelOrder: [], modelHidden: [], modelEndpoints: {}, agentReview: {mode: 'official', model: '', budget: 'standard', instructions: ''}});
   assert.deepEqual(read(root), saved);
   if (process.platform !== 'win32') assert.equal(fs.statSync(settingsFile(root)).mode & 0o777, 0o600);
   assert.deepEqual(normalize({}), defaults);
@@ -247,4 +247,19 @@ test('model endpoints ride the catalogue only when explicitly set', () => {
   // Explicit endpoint: the field rides along, other models unchanged.
   const out = applyModelPreferences(models, {modelEndpoints: {a: 'chat'}});
   assert.deepEqual(out, [{id: 'a', name: 'A', endpoint: 'chat'}, {id: 'b', name: 'B'}]);
+});
+
+
+test('request protocol selection defaults to auto and is validated strictly', (t) => {
+  const root = setup(t);
+  assert.equal(defaults.httpProtocol, 'auto');
+  assert.equal(normalize({}).httpProtocol, 'auto');
+  fs.writeFileSync(settingsFile(root), JSON.stringify({httpProtocol: 'http3'}));
+  assert.equal(read(root).httpProtocol, 'auto', 'a malformed value falls back on read');
+  assert.throws(() => write(root, {httpProtocol: 'http3'}), /请求协议选择需为/);
+  assert.throws(() => write(root, {httpProtocol: 2}), /请求协议选择需为文本/);
+  for (const value of ['auto', 'http1.1', 'http1.0', 'http2']) {
+    assert.equal(write(root, {httpProtocol: value}).httpProtocol, value);
+    assert.equal(read(root).httpProtocol, value);
+  }
 });
