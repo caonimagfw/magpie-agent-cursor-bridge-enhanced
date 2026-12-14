@@ -4,15 +4,15 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawn,execFileSync} from 'node:child_process';
-import {atomic,applyProxy,restoreProxy} from './lib/settings.js';
+import {atomic,applyProxy,adoptExternalProtocol,restoreProxy} from './lib/settings.js';
 import {gatewayModels} from './lib/config.js';
-import {read as readBridgeSettings,applyModelPreferences} from './lib/bridge-settings.js';
+import {read as readBridgeSettings,write as writeBridgeSettings,applyModelPreferences} from './lib/bridge-settings.js';
 import platform from './lib/platform.js';
 import {createSupervisor} from './lib/supervisor.js';
 import {acquireSupervisorLock} from './lib/supervisor-lock.js';
 import {pruneDatabase} from './control/database.js';
 import {runRetentionWorker} from './lib/retention.js';
-import {writeAgentEnv,removeAgentEnv,installEnvHook} from './lib/cursor-agent.js';
+import {writeAgentEnv,removeAgentEnv,installEnvHook,reconcileDaemonProtocol} from './lib/cursor-agent.js';
 import {withLoopbackNoProxy} from './lib/engine-env.js';
 import {syncGrokConfig} from './lib/grok-cli.js';
 import {installWindowsLaunchEntry} from './lib/windows-launch.js';
@@ -231,7 +231,28 @@ if(command==='status') {
     // status.json always advertises the configured mode, so the control panel
     // can tell "saved but not yet applied" apart from the running engine's mode.
     publish:(state,extra)=>status(state,extra),
-    applyProxy:proxy=>applyProxy(settings,file('settings-journal.json'),proxy,readBridgeSettings(root).httpProtocol||'auto'),
+    // Both directions adapt without restarting Grok Build: console changes
+    // write the Cursor keys, while a change made inside Grok Build's own
+    // "HTTP Compatibility Mode" is adopted here instead of pausing the proxy.
+    // The grok-agents daemon reads its protocol only at spawn, so it is
+    // reloaded whenever the effective setting moves ahead of its log.
+    applyProxy:proxy=>{
+      const journal=file('settings-journal.json');
+      const configured=readBridgeSettings(root).httpProtocol||'auto';
+      const adopted=adoptExternalProtocol(settings,journal,configured);
+      if(adopted&&adopted!==configured) {
+        writeBridgeSettings(root,{...readBridgeSettings(root),httpProtocol:adopted});
+        console.log(`[bridge] adopted Grok Build HTTP protocol: ${adopted}`);
+      }
+      const result=applyProxy(settings,journal,proxy,adopted||configured);
+      try {
+        const synced=reconcileDaemonProtocol({home:process.env.CURSOR_BRIDGE_HOME||os.homedir(),environment:process.env,plat:platform.platform,settingsFile:settings});
+        if(synced.restarted) console.log(`[bridge] reloaded grok-agents for HTTP protocol ${synced.from} -> ${synced.to}`);
+      } catch(error) {
+        console.error(`[bridge] grok-agents protocol reload skipped: ${error.message}`);
+      }
+      return result;
+    },
     restoreProxy:()=>restoreProxy(file('settings-journal.json')),
     // Automatic retention runs online: it batches deletes and never stops the
     // engine or vacuums. It runs in a worker process because Bun's SQLite is
@@ -246,8 +267,11 @@ if(command==='status') {
     }),
     onPrune:result=>atomic(file('retention.json'),JSON.stringify(result,null,2)),
     reconcileOrca:({takeover})=>applyOrcaTakeover(takeover),
-    spawnEngine:({mode,subagentMode,showOfficialModels,httpProtocol,preferredProxyPort:port})=>spawn(platform.enginePathFor(packageDir),[file('effective.json')],{
-      env:withLoopbackNoProxy({...process.env,CURSOR_BYOK_DATA_DIR:file('data'),CURSOR_BRIDGE_RUN_MODE:mode,CURSOR_BRIDGE_SUBAGENT_MODE:subagentMode,CURSOR_BRIDGE_OFFICIAL_MODELS:showOfficialModels?'1':'0',CURSOR_BRIDGE_HTTP_PROTOCOL:httpProtocol||'auto',...(port?{CURSOR_BRIDGE_PROXY_PORT:port}:{})}),stdio:['pipe','pipe','pipe'],windowsHide:true
+    // The engine stays in follow-client mode so switching protocols never
+    // restarts it; explicit choices are enforced through Cursor's settings
+    // keys (and the relaunched daemon), not through GetServerConfig.
+    spawnEngine:({mode,subagentMode,showOfficialModels,preferredProxyPort:port})=>spawn(platform.enginePathFor(packageDir),[file('effective.json')],{
+      env:withLoopbackNoProxy({...process.env,CURSOR_BYOK_DATA_DIR:file('data'),CURSOR_BRIDGE_RUN_MODE:mode,CURSOR_BRIDGE_SUBAGENT_MODE:subagentMode,CURSOR_BRIDGE_OFFICIAL_MODELS:showOfficialModels?'1':'0',CURSOR_BRIDGE_HTTP_PROTOCOL:'auto',...(port?{CURSOR_BRIDGE_PROXY_PORT:port}:{})}),stdio:['pipe','pipe','pipe'],windowsHide:true
     }),
     // Native diagnostics can contain request information; keep them in a private local file.
     onEngineStderr:appendEngineLog,

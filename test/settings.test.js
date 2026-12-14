@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {applyProxy,restoreProxy,document} from '../lib/settings.js';
+import {applyProxy,adoptExternalProtocol,protocolFromSettings,restoreProxy,document} from '../lib/settings.js';
 const setup=t=>{const dir=fs.mkdtempSync(path.join(os.tmpdir(),'cursor-bridge-test-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));return [path.join(dir,'settings.json'),path.join(dir,'undo.json')];};
 const route='cursorAgentHost.remoteInferenceRoute';
 function withProfiles(settings,profiles,workspaces) {
@@ -323,7 +323,15 @@ test('switching protocol modes rewrites both keys and still restores the origina
   assert.deepEqual(document(s).data,{'editor.fontSize':16});
 });
 
-test('an externally edited protocol key pauses until the user disconnects', t => {
+test('protocolFromSettings mirrors Grok Build HTTP Compatibility Mode', t => {
+  assert.equal(protocolFromSettings({}), 'http2');
+  assert.equal(protocolFromSettings({'cursor.general.disableHttp2': false}), 'http2');
+  assert.equal(protocolFromSettings({'cursor.general.disableHttp2': true}), 'http1.1');
+  assert.equal(protocolFromSettings({'cursor.general.disableHttp2': true, 'cursor.general.disableHttp1SSE': false}), 'http1.1');
+  assert.equal(protocolFromSettings({'cursor.general.disableHttp2': true, 'cursor.general.disableHttp1SSE': true}), 'http1.0');
+});
+
+test('an externally edited protocol key pauses low-level applyProxy until adopted', t => {
   const [s,j]=setup(t);
   fs.writeFileSync(s,'{}');
   applyProxy(s,j,'http://127.0.0.1:1234','http2');
@@ -331,4 +339,31 @@ test('an externally edited protocol key pauses until the user disconnects', t =>
   data['cursor.general.disableHttp2']=true;
   fs.writeFileSync(s,JSON.stringify(data));
   assert.throws(()=>applyProxy(s,j,'http://127.0.0.1:1234','http2'),/cursor\.general\.disableHttp2/);
+});
+
+test('adopting a protocol switch made in Grok Build keeps the user choice through restore', t => {
+  const [s,j]=setup(t);
+  fs.writeFileSync(s,'{\n // keep me\n "editor.fontSize": 16,\n}\n');
+  applyProxy(s,j,'http://127.0.0.1:1234','http2');
+  const data=document(s).data;
+  data['cursor.general.disableHttp2']=true;
+  data['cursor.general.disableHttp1SSE']=false;
+  fs.writeFileSync(s,JSON.stringify(data,null,2));
+  assert.equal(adoptExternalProtocol(s,j,'http2'),'http1.1');
+  assert.doesNotThrow(()=>applyProxy(s,j,'http://127.0.0.1:1234','http1.1'));
+  const journal=JSON.parse(fs.readFileSync(j,'utf8'));
+  assert.deepEqual(journal.entries['cursor.general.disableHttp2'],{before:{exists:true,value:true},applied:{exists:true,value:true}});
+  assert.deepEqual(journal.entries['cursor.general.disableHttp1SSE'],{before:{exists:true,value:false},applied:{exists:true,value:false}});
+  assert.deepEqual(restoreProxy(j),[]);
+  assert.deepEqual(document(s).data,{'editor.fontSize':16,'cursor.general.disableHttp2':true,'cursor.general.disableHttp1SSE':false});
+});
+
+test('auto mode leaves a protocol switch made in Grok Build untouched', t => {
+  const [s,j]=setup(t);
+  fs.writeFileSync(s,JSON.stringify({'cursor.general.disableHttp2':true,'cursor.general.disableHttp1SSE':true}));
+  applyProxy(s,j,'http://127.0.0.1:1234','auto');
+  assert.equal(adoptExternalProtocol(s,j,'auto'),null);
+  assert.deepEqual(document(s).data,{'http.proxy':'http://127.0.0.1:1234','http.proxySupport':'on','http.experimental.systemCertificatesV2':true,'http.noProxy':[],'cursorAgentHost.remoteInferenceRoute':'always','cursor.general.disableHttp2':true,'cursor.general.disableHttp1SSE':true});
+  assert.deepEqual(restoreProxy(j),[]);
+  assert.deepEqual(document(s).data,{'cursor.general.disableHttp2':true,'cursor.general.disableHttp1SSE':true},'disconnect does not undo the user setting');
 });

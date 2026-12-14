@@ -102,6 +102,17 @@ test('console save button does not depend on form submission', () => {
   assert.match(ui, /\$\('settingsForm'\)\.addEventListener\('submit', saveSettings\)/);
 });
 
+test('protocol selector explains dynamic switching and syncs external changes', () => {
+  const html = fs.readFileSync(path.join(repoRoot, 'control/ui.html'), 'utf8');
+  const tip = html.match(/请求协议选择<span[^>]*data-tip="([^"]+)"/)?.[1] || '';
+  assert.match(tip, /无需手动重启 Grok Build/);
+  assert.doesNotMatch(tip, /请完全退出并重启/);
+  const ui = fs.readFileSync(path.join(repoRoot, 'control/ui.js'), 'utf8');
+  assert.match(ui, /httpProtocolDirty/);
+  assert.match(ui, /select\.value !== savedSettings\.httpProtocol/);
+  assert.doesNotMatch(ui, /请求协议选择已变更[^\n]*请完全退出并重启 Grok Build/);
+});
+
 test('control console serves a tokenised page and guards /api', async (t) => {
   const home = fakeHome(t);
   const previous = process.env.CURSOR_BRIDGE_HOME;

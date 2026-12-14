@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.78（请求协议切换动态自适应，无需手动重启）
+
+- **控制台切换动态生效**：在「请求协议选择」切换档位后，桥接写入 Cursor `disableHttp2` / `disableHttp1SSE` 两键；Grok Build 扩展宿主会热切换传输（结构化日志 `trigger: protocol_settings`）。3.34+ 的 `grok-agents` daemon 只在启动时读取协议，桥接会根据设置文件与 daemon 启动日志自动重载它（`SIGTERM` 后 Grok Build 约 2 秒内以新协议重新拉起），全程无需重启 Grok Build。加入约 2.5 秒冷静期等待扩展宿主感知设置变化，并避免对同一 PID 重复发送信号。
+- **Grok Build 内切换自动采纳**：在 Cursor 设置页（HTTP Compatibility Mode）切换协议时，桥接不再因协议键外部改动而暂停，而是采纳用户选择、更新 journal 恢复基线并同步 `bridge-settings.json` 与控制台下拉；控制台轮询会动态更新协议选择，不覆盖用户未保存的选择。断开连接时保留用户在 Grok Build 内做过的新选择。
+- **引擎不再因协议切换重启**：引擎固定以跟随客户端模式启动（`CURSOR_BRIDGE_HTTP_PROTOCOL=auto`），显式档位由 Cursor 设置键与重载后的 daemon 执行；切换协议只更新代理设置，引擎 PID 保持不变，进行中的对话不受引擎重启影响。
+- **控制台文案**：请求协议说明、提示与不一致告警改为自动切换说明，移除「完全退出并重启 Grok Build」的手动步骤。
+- **验证**：插件测试 349 项通过（新增外部协议采纳、协议推断、daemon 延迟重载/冷却/信号去重、Windows 命令行回退与不重启引擎用例）；本机真机实测控制台 auto↔http2↔http1.1↔http1.0 与 Grok Build 设置页 HTTP/1.1→HTTP/2 切换，均在 Cursor 不重启、引擎 PID 不变的情况下完成 daemon 自动重载，且三种协议真实对话分别返回成功（HTTP/2 走 `local_app::agent_stream`、HTTP/1.1 走 BidiAppend/SSE、HTTP/1.0 走 RunPoll）。
+- **引擎**：不变（0.2.31），`engineAssets` 继续指向 `v0.2.77` 的资产。
+- 版本号升至 0.2.78。
+
 ## 0.2.77（请求协议选择与 HTTP/1.0 / HTTP/1.1 / HTTP/2 全兼容）
 
 - **修复（控制台「请求协议」显示未检测到）**：旧检测只查找 `Cursor Agent Host Network*.log`，Cursor 3.34.19 已改为写入 `Cursor Structured Logs.log` 的结构化 JSON（`Transports rebuilt` 的 `mode` / `http1Reason`）与 `grok-agents` daemon 日志。现在优先解析结构化日志，其次 daemon 日志的 `--http-compatibility`，最后回退旧网络日志；控制台显示实际协议、原因、数据来源与「控制台请求协议选择」。

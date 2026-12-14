@@ -273,7 +273,7 @@ Bridge 控制台的入口有三个位置，打开的是同一个本机页面 `ht
 |---|---:|---|
 | 运行模式 | 默认模式 | 切换会重启引擎；轻量模式使用内存 SQLite，不写 `bridge.db` |
 | 子代理模式 | 异步后台 | 切换会重启引擎；同步阻塞会强制 `run_in_background=false` |
-| 请求协议选择 | 自动 | 自动跟随 Grok Build 默认协议（H2 协商失败会回退 HTTP/1.1）；可显式选择 HTTP/1.1（SSE，兜底）、HTTP/1.0（轮询）、HTTP/2；切换会重启引擎，需完全退出并重启 Grok Build |
+| 请求协议选择 | 自动 | 自动跟随 Grok Build 默认协议（H2 协商失败会回退 HTTP/1.1）；可显式选择 HTTP/1.1（SSE，兜底）、HTTP/1.0（轮询）、HTTP/2。切换动态生效，无需重启：扩展宿主热切换传输，桥接自动重载 `grok-agents` daemon（约 2–4 秒），引擎不重启；在 Grok Build 设置中切换 HTTP Compatibility Mode 也会被自动采纳并回写到此处 |
 | 显示 Grok Build 官方模型 | 关闭 | 切换会重启引擎；开启后菜单同时显示官方模型与带 `MAGPIE` 角标的 Magpie 模型，官方模型按 Grok Build 订阅计费，Auto 随官方目录恢复；关闭只显示 Magpie 模型 |
 | 模型目录同步间隔 | 15 秒 | 下一轮循环生效 |
 | 网关断线容错 | 60 秒 | 下一轮循环生效；短暂断线不会立刻切断代理 |

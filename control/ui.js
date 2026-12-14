@@ -87,6 +87,7 @@ Rules:
   }
   let serviceSupported = true;
   let settingsFilled = false;
+  let httpProtocolDirty = false;
   let modelNamesFilled = false;
   let modelNamesLoading = false;
   let modelNamesRetryAt = 0;
@@ -461,9 +462,9 @@ Rules:
     const networkText = network?.label || '未检测到';
     const networkSource = network?.source ? `数据来源：${NETWORK_SOURCES[network.source] || network.source}` : '';
     const networkTitle = `${network?.detail
-      || '尚未读到 Grok Build 的协议日志（支持 3.34+ 结构化日志、grok-agents daemon 日志与旧版 Agent Host 网络日志）；启动并完全重启一次 Grok Build 后，这里会显示实际协议与原因。'}`
+      || '尚未读到 Grok Build 的协议日志（支持 3.34+ 结构化日志、grok-agents daemon 日志与旧版 Agent Host 网络日志）；启动 Grok Build 并产生一次请求后，这里会显示实际协议与原因。'}`
       + ` 控制台「请求协议选择」：${configuredProtocolLabel}。${networkSource ? ` ${networkSource}。` : ''}`
-      + (protocolMismatch ? ' 当前实际协议与所选协议不一致：请完全退出并重启 Grok Build（仅重载窗口不够）。' : '');
+      + (protocolMismatch ? ' 当前实际协议与所选协议不一致：桥接正在自动重载 Grok Build Agent Host 完成切换（约 2–4 秒）；若长时间未变化，请查看后台日志。' : '');
 
     const grid = $('overview');
     grid.replaceChildren(
@@ -512,6 +513,12 @@ Rules:
     if (!settingsFilled && savedSettings) {
       fillSettings(savedSettings);
       settingsFilled = true;
+    } else if (savedSettings?.httpProtocol !== undefined && !httpProtocolDirty) {
+      // A protocol switch made inside Grok Build is adopted into
+      // bridge-settings.json by the supervisor; mirror it unless the user is
+      // mid-edit on this select.
+      const select = $('httpProtocol');
+      if (select && select.value !== savedSettings.httpProtocol) select.value = savedSettings.httpProtocol;
     }
     renderSettingsState();
     // The card is collapsed by default; only load the catalogue once opened.
@@ -944,6 +951,7 @@ Rules:
       // painted from lastOverview, which the next poll may still fill from a
       // snapshot taken just before the write.
       if (lastOverview?.settings) lastOverview.settings.values = result.settings;
+      httpProtocolDirty = false;
       fillSettings(result.settings);
       settingsFilled = true;
       renderSettingsState();
@@ -954,7 +962,7 @@ Rules:
         ? '子代理模式已变更，引擎将在数秒内自动重启，下一次 Task 调用生效；'
         : '';
       const httpProtocolHint = beforeHttpProtocol !== undefined && beforeHttpProtocol !== result.settings.httpProtocol
-        ? `请求协议选择已变更（${HTTP_PROTOCOLS[result.settings.httpProtocol] || result.settings.httpProtocol}）：引擎将在数秒内自动重启；请完全退出并重启 Grok Build 后生效（仅重载窗口不够），当前对话可能中断一次；`
+        ? `请求协议选择已变更（${HTTP_PROTOCOLS[result.settings.httpProtocol] || result.settings.httpProtocol}）：正在自动切换（Cursor 设置已更新，Grok Build 传输会热切换，3.34+ 的 grok-agents 会自动重载），无需手动重启 Grok Build，当前对话可能中断一次；`
         : '';
       const officialModelsHint = beforeOfficialModels !== undefined && beforeOfficialModels !== result.settings.showOfficialModels
         ? (result.settings.showOfficialModels
@@ -3069,6 +3077,7 @@ Rules:
       saveSettings(event);
     });
     $('settingsCard').addEventListener('toggle', renderSettingsState);
+    $('httpProtocol')?.addEventListener('change', () => { httpProtocolDirty = true; });
     $('agentReviewMode')?.addEventListener('change', syncAgentReviewControls);
     $('agentReviewInstructionsReset')?.addEventListener('click', resetAgentReviewInstructions);
     $('agentReviewInstructions')?.addEventListener('input', updateAgentReviewInstructionsHint);
@@ -3127,6 +3136,7 @@ Rules:
     });
     $('resetSettings').addEventListener('click', () => {
       const defaults = lastOverview?.settings?.defaults || {runMode: 'default', subagentMode: 'async', orcaTakeover: 'on', showOfficialModels: false, refreshSeconds: 15, gatewayGraceSeconds: 60, logLimitMB: 4, tracesRetentionDays: 7, sessionsRetentionDays: 0};
+      httpProtocolDirty = true;
       fillSettings(defaults);
       $('settingsHint').textContent = '已填入默认值，点击「保存」后生效';
     });

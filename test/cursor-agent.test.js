@@ -37,6 +37,7 @@ import {
   agentsWindowStatus,
   fixAgentsWindowLocalLoop,
   removeAgentsWindowLocalLoopFix,
+  reconcileDaemonProtocol,
   LOCAL_LOOP_GATE,
   LOCAL_LOOP_HASH,
   GATE_OVERRIDE_FILE,
@@ -754,14 +755,141 @@ test('the active Statsig cache follows the daemon dir or the newest file', (t) =
   assert.equal(activeStatsigBootstrap({home: path.join(base, 'empty'), environment: {}, plat: 'darwin'}), null);
 });
 
-test('daemon probes recognise local-loop and only keep bridge variables', () => {
+test('daemon probes recognise local-loop, protocol flags and only keep bridge variables', () => {
   assert.equal(parseDaemonCommand('grok-agents --local-loop').localLoop, true);
   assert.equal(parseDaemonCommand('grok-agents').localLoop, false);
   assert.equal(parseDaemonCommand('grok-agents --local-loop=1').localLoop, false);
+  assert.equal(parseDaemonCommand('grok-agents').httpCompatibility, null);
+  assert.equal(parseDaemonCommand('grok-agents --http-compatibility http1.0').httpCompatibility, 'http1.0');
+  assert.equal(parseDaemonCommand('grok-agents --http-compatibility=http1.1').httpCompatibility, 'http1.1');
+  assert.equal(parseDaemonCommand('grok-agents --http-compatibility http2').httpCompatibility, 'http2');
   assert.deepEqual(
     parseDaemonEnv('FOO=bar HTTPS_PROXY=http://127.0.0.1:58160 NODE_EXTRA_CA_CERTS=/tmp/ca.crt NODE_USE_ENV_PROXY=1'),
     {HTTPS_PROXY: 'http://127.0.0.1:58160', NODE_EXTRA_CA_CERTS: '/tmp/ca.crt', NODE_USE_ENV_PROXY: '1'}
   );
+});
+
+test('daemon protocol reconciliation reloads only a mismatched daemon and respects cooldown', (t) => {
+  const {base} = workspace(t);
+  const settingsFile = path.join(base, 'settings.json');
+  fs.writeFileSync(settingsFile, JSON.stringify({'cursor.general.disableHttp2': true, 'cursor.general.disableHttp1SSE': true}));
+  const killed = [];
+  let time = 1000;
+  const run = (compatibility, pids = [4242]) => reconcileDaemonProtocol({
+    home: base,
+    plat: 'darwin',
+    environment: {},
+    settingsFile,
+    probes: {pids: () => pids, compatibility},
+    kill: (pid, signal) => killed.push([pid, signal]),
+    now: () => time,
+    graceMs: 0
+  });
+  assert.deepEqual(run('http2', []), {active: false, restarted: false, expected: null, current: null, from: null, to: null, killed: []});
+  const match = run('http1.0');
+  assert.equal(match.restarted, false);
+  assert.equal(match.current, 'http1.0');
+  assert.equal(match.expected, 'http1.0');
+  const mismatch = run('http2');
+  assert.equal(mismatch.restarted, true);
+  assert.equal(mismatch.from, 'http2');
+  assert.equal(mismatch.to, 'http1.0');
+  assert.deepEqual(mismatch.killed, [4242]);
+  assert.deepEqual(killed, [[4242, 'SIGTERM']]);
+  const cooled = run('http2', [5555]);
+  assert.equal(cooled.restarted, false);
+  assert.equal(cooled.reason, 'cooldown');
+  assert.equal(killed.length, 1);
+  time += 5000;
+  const retried = run('http2', [5555]);
+  assert.equal(retried.restarted, true);
+  assert.deepEqual(retried.killed, [5555]);
+});
+
+test('daemon protocol reconciliation waits for the settings change to settle before reloading', (t) => {
+  const {base} = workspace(t);
+  const settingsFile = path.join(base, 'settings.json');
+  fs.writeFileSync(settingsFile, JSON.stringify({'cursor.general.disableHttp2': false, 'cursor.general.disableHttp1SSE': false}));
+  const killed = [];
+  let time = 1000;
+  const run = () => reconcileDaemonProtocol({
+    home: base,
+    plat: 'darwin',
+    environment: {},
+    settingsFile,
+    probes: {pids: () => [4242], compatibility: 'http1.0'},
+    kill: (pid) => killed.push(pid),
+    now: () => time
+  });
+  const first = run();
+  assert.equal(first.restarted, false);
+  assert.equal(first.reason, 'grace');
+  assert.equal(killed.length, 0);
+  time += 3000;
+  const second = run();
+  assert.equal(second.restarted, true);
+  assert.deepEqual(killed, [4242]);
+  const lingering = run();
+  assert.equal(lingering.restarted, false);
+  assert.equal(lingering.reason, 'cooldown');
+  assert.deepEqual(killed, [4242], 'the same pid is not signalled twice');
+});
+
+test('daemon protocol reconciliation reads daemon.log startup flags', (t) => {
+  const {base} = workspace(t);
+  const settingsFile = path.join(base, 'settings.json');
+  fs.writeFileSync(settingsFile, JSON.stringify({'cursor.general.disableHttp2': false, 'cursor.general.disableHttp1SSE': false}));
+  const log = path.join(base, '.grok', 'agent-host-daemon', 'daemon.log');
+  fs.mkdirSync(path.dirname(log), {recursive: true});
+  fs.writeFileSync(log, `agent-host-daemon: process title "grok-agents", started with ${JSON.stringify(['--detached', '--http-compatibility', 'http1.1'])}`);
+  const killed = [];
+  const result = reconcileDaemonProtocol({
+    home: base,
+    plat: 'darwin',
+    environment: {},
+    settingsFile,
+    probes: {pids: () => [99]},
+    kill: (pid) => killed.push(pid),
+    now: () => 1000,
+    graceMs: 0
+  });
+  assert.equal(result.expected, 'http2');
+  assert.equal(result.current, 'http1.1');
+  assert.equal(result.restarted, true);
+  assert.deepEqual(killed, [99]);
+  fs.writeFileSync(log, 'agent-host-daemon: process title "grok-agents", started with ["--detached"]');
+  const matched = reconcileDaemonProtocol({
+    home: base,
+    plat: 'darwin',
+    environment: {},
+    settingsFile,
+    probes: {pids: () => [77], compatibility: null, command: () => 'grok-agents --http-compatibility http1.0'},
+    kill: () => {},
+    now: () => 999999
+  });
+  assert.equal(matched.current, 'http2', 'log startup flags win over a bare command line');
+  assert.equal(matched.restarted, false);
+});
+
+test('daemon protocol reconciliation falls back to the Windows command line', (t) => {
+  const {base} = workspace(t);
+  const settingsFile = path.join(base, 'settings.json');
+  fs.writeFileSync(settingsFile, JSON.stringify({'cursor.general.disableHttp2': true, 'cursor.general.disableHttp1SSE': false}));
+  const killed = [];
+  const result = reconcileDaemonProtocol({
+    home: base,
+    plat: 'win32',
+    environment: {},
+    settingsFile,
+    probes: {pids: () => [321], compatibility: null, command: () => 'grok-agents --http-compatibility http1.0'},
+    kill: (pid) => killed.push(pid),
+    now: () => 1000,
+    graceMs: 0
+  });
+  assert.equal(result.expected, 'http1.1');
+  assert.equal(result.current, 'http1.0');
+  assert.equal(result.restarted, true);
+  assert.deepEqual(killed, [321]);
 });
 
 test('Agents Window health names the layer that is actually wrong', () => {
