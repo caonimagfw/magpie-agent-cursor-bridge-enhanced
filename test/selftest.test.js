@@ -63,6 +63,37 @@ test('a healthy stack passes every layered check', async (t) => {
   assert.ok(result.checks.every((check) => check.ok && !check.skipped));
 });
 
+test('a standby stack passes with no connection and skips the model request', async (t) => {
+  const dataDir = temp(t);
+  fs.mkdirSync(path.join(dataDir, 'ca'), {recursive: true});
+  fs.writeFileSync(path.join(dataDir, 'ca', 'ca.crt'), 'test');
+  let authorization = '';
+  const result = await runSelfTest({
+    installation: {version: '0.2.27'},
+    connection: null,
+    runtime: {state: 'standby', models: 0, pid: 42, proxy: 'http://127.0.0.1:58160'},
+    dataDir,
+    gatewayBase: 'http://127.0.0.1:3425',
+    includeModel: true,
+    alive: () => true,
+    tcp: async () => true,
+    proxyTls: async () => ({subject: 'Cursor BYOK Local CA'}),
+    fetchImpl: async (url, options) => {
+      authorization = options?.headers?.Authorization || '';
+      if (url.endsWith('/models')) return {ok: true, json: async () => ({data: []})};
+      throw new Error(`unexpected ${url}`);
+    }
+  });
+  assert.equal(result.ok, true);
+  assert.equal(authorization, 'Bearer magpie-cursor-bridge');
+  const check = (id) => result.checks.find((entry) => entry.id === id);
+  assert.match(check('connection').detail, /等待配置模型/);
+  assert.match(check('runtime').detail, /等待模型/);
+  assert.equal(check('gateway').detail, '0 个模型');
+  assert.equal(check('model').skipped, true);
+  assert.match(check('model').detail, /等待模型/);
+});
+
 test('a disconnected stack fails the affected checks and skips the model on request', async (t) => {
   const dataDir = temp(t);
   const result = await runSelfTest({

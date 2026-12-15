@@ -5,7 +5,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawn,execFileSync} from 'node:child_process';
 import {atomic,applyProxy,adoptExternalProtocol,restoreProxy} from './lib/settings.js';
-import {gatewayModels} from './lib/config.js';
+import {gatewayModels,resolveConnection,magpieGatewayBase} from './lib/config.js';
 import {read as readBridgeSettings,write as writeBridgeSettings,applyModelPreferences} from './lib/bridge-settings.js';
 import platform from './lib/platform.js';
 import {createSupervisor} from './lib/supervisor.js';
@@ -93,6 +93,43 @@ function connectionText() {
     try {return fs.readFileSync(candidate,'utf8');} catch { /* try the next candidate */ }
   }
   return '{}';
+}
+const MAGPIE_FALLBACK_GATEWAY='http://127.0.0.1:3425';
+const homeDir=()=>process.env.CURSOR_BRIDGE_HOME||os.homedir();
+// Cached "Magpie has no provider models yet" probe. A fresh install has no
+// connection.json and no catalogue; that is the standby state where the engine
+// still starts and waits for models, instead of treating the bridge as
+// disconnected. A failed probe keeps the last answer so a transient outage
+// does not flip a disconnected bridge into standby.
+let catalogueProbe={at:0,value:null};
+async function magpieHasNoModels() {
+  const now=Date.now();
+  if(catalogueProbe.value!==null&&now-catalogueProbe.at<5000) return catalogueProbe.value;
+  const base=magpieGatewayBase(platform.current.magpieConfigDir(homeDir()));
+  if(!base) return catalogueProbe.value??false;
+  try {
+    const response=await fetch(`${base}/v1/models`,{signal:AbortSignal.timeout(3000),redirect:'error'});
+    if(!response.ok) throw new Error(`HTTP ${response.status}`);
+    const body=await response.json();
+    if(!Array.isArray(body?.data)) throw new Error('invalid model response');
+    catalogueProbe={at:now,value:body.data.length===0};
+    return catalogueProbe.value;
+  } catch {
+    // Cache the fallback briefly with the others so an unreachable gateway is
+    // not probed on every two-second loop.
+    catalogueProbe={at:now,value:catalogueProbe.value??false};
+    return catalogueProbe.value;
+  }
+}
+function magpieGatewayV1() {
+  const base=magpieGatewayBase(platform.current.magpieConfigDir(homeDir()))||MAGPIE_FALLBACK_GATEWAY;
+  return `${base}/v1`;
+}
+async function readConnection() {
+  return resolveConnection(connectionText(), {
+    gateway: magpieGatewayV1(),
+    empty: await magpieHasNoModels()
+  });
 }
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 // On Windows both launch paths (Startup VBS and the detached spawn from setup)
@@ -220,12 +257,16 @@ if(command==='status') {
   const supervisor=createSupervisor({
     initialProxyPort:preferredProxyPort,
     readSettings:()=>readBridgeSettings(root),
-    readConnection:connectionText,
+    readConnection,
     // gatewayModels returns the whole connection object; only its models array
-    // takes the display-name and order overrides.
+    // takes the display-name and order overrides. With an empty catalogue
+    // (standby without provider models) the engine starts without contacting
+    // the gateway and hot-loads models as soon as Magpie connects them.
     fetchCatalogue:async(connection,config)=>{
+      const agentReview={mode:config.agentReview?.mode||'official',model:config.agentReview?.model||'',budget:config.agentReview?.budget||'standard',instructions:config.agentReview?.instructions||''};
+      if(!connection.models.length) return {...connection,agentReview};
       const catalogue=await gatewayModels(connection);
-      return {...catalogue,agentReview:{mode:config.agentReview?.mode||'official',model:config.agentReview?.model||'',budget:config.agentReview?.budget||'standard',instructions:config.agentReview?.instructions||''},models:applyModelPreferences(catalogue.models,{modelNames:config.modelNames,modelOrder:config.modelOrder,modelHidden:config.modelHidden,modelEndpoints:config.modelEndpoints,keep:connection.model})};
+      return {...catalogue,agentReview,models:applyModelPreferences(catalogue.models,{modelNames:config.modelNames,modelOrder:config.modelOrder,modelHidden:config.modelHidden,modelEndpoints:config.modelEndpoints,keep:connection.model})};
     },
     writeEffective:text=>atomic(file('effective.json'),text),
     // status.json always advertises the configured mode, so the control panel

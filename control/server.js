@@ -6,7 +6,7 @@ import {execFile, spawn} from 'node:child_process';
 import {randomBytes, timingSafeEqual} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {read as readBridgeSettings, write as writeBridgeSettings, defaults as bridgeDefaults, rules as bridgeRules, modes as bridgeModes, subagentModes as bridgeSubagentModes, takeoverModes as bridgeTakeoverModes, httpProtocols as bridgeHttpProtocols, settingsFile} from '../lib/bridge-settings.js';
-import {gatewayModels} from '../lib/config.js';
+import {gatewayModels, magpieGatewayBase} from '../lib/config.js';
 import {atomic, restoreProxy} from '../lib/settings.js';
 import {cursorCompatibility, compareVersions} from '../lib/compatibility.js';
 import {cursorNetworkFor} from '../lib/cursor-network.js';
@@ -59,6 +59,7 @@ export function paths(repoRoot) {
     autostart: layout.autostart || null,
     status: path.join(root, 'status.json'),
     installation: path.join(root, 'installation.json'),
+    autoSetup: path.join(root, 'auto-setup.json'),
     retention: path.join(root, 'retention.json'),
     connection: connections[0],
     connections,
@@ -228,10 +229,7 @@ function safeConnection(repoRoot) {
 // supervisor starts the engine on its own. Magpie publishes its local gateway
 // address in gateway.json and serves /v1/models without auth on loopback.
 function gatewayBase(home) {
-  const info = readJson(path.join(platform.current.magpieConfigDir(home), 'gateway.json'));
-  const addr = typeof info?.addr === 'string' ? info.addr.trim() : '';
-  const port = /:(\d+)$/.exec(addr)?.[1];
-  return port ? `http://127.0.0.1:${port}` : null;
+  return magpieGatewayBase(platform.current.magpieConfigDir(home));
 }
 
 export async function magpieCatalogue(home) {
@@ -337,6 +335,21 @@ async function overview(repoRoot, port) {
   const enginePid = Number(runtime?.pid) || null;
   const engineCommand = enginePid ? await commandOf(enginePid) : '';
   const agent = await launchAgentState(repoRoot);
+  const savedAutoSetup = readJson(p.autoSetup);
+  const installedCurrent = installation?.version === version
+    && !!installation?.release
+    && fs.existsSync(path.join(installation.release, 'bridge.js'));
+  // The auto-setup record only matters until this version is installed; once
+  // the installation matches, a stale error or ok marker is ignored.
+  const autoSetup = savedAutoSetup && savedAutoSetup.version === version && !installedCurrent
+    ? {
+      version: savedAutoSetup.version,
+      state: savedAutoSetup.state || null,
+      startedAt: savedAutoSetup.startedAt || null,
+      finishedAt: savedAutoSetup.finishedAt || null,
+      error: savedAutoSetup.error || null
+    }
+    : null;
   return {
     now: new Date().toISOString(),
     version: typeof installation?.version === 'string' ? installation.version : null,
@@ -346,6 +359,7 @@ async function overview(repoRoot, port) {
       release: installation.release || null,
       source: installation.source || null
     } : null,
+    autoSetup,
     runtime: runtime ? {
       state: runtime.state || null,
       // version is the build the supervisor process was started from. After a
@@ -467,6 +481,61 @@ export function runSetup(repoRoot) {
     });
     capture(child, resolve);
   });
+}
+
+// First install and plugin upgrades (a Magpie marketplace update replaces the
+// package without running setup) are initialised and started automatically, so
+// the user never has to press 启动 first. The state file keeps the console
+// informed and stops host reloads or a second panel from starting another
+// installer for the same version; a failed attempt is reported once instead of
+// retrying in a loop (the user can still press 启动 to retry).
+export function maybeAutoSetup(repoRoot, {log = console.log, setup = runSetup, alive: isAlive = alive, now = Date.now} = {}) {
+  if (!platform.serviceSupported) return Promise.resolve({state: 'skipped', reason: 'unsupported'});
+  const p = paths(repoRoot);
+  const installation = readJson(p.installation);
+  const releaseReady = !!installation?.release && fs.existsSync(path.join(installation.release, 'bridge.js'));
+  if (installation?.version === version && releaseReady) return Promise.resolve({state: 'skipped', reason: 'installed'});
+  const saved = readJson(p.autoSetup);
+  if (saved?.version === version) {
+    if (saved.state === 'running' && Number.isInteger(saved.pid) && (saved.pid === process.pid || isAlive(saved.pid))) return Promise.resolve(saved);
+    if (saved.state === 'failed') return Promise.resolve(saved);
+  }
+  const startedAt = new Date(now()).toISOString();
+  const entry = {version, state: 'running', pid: process.pid, startedAt};
+  try { atomic(p.autoSetup, JSON.stringify(entry, null, 2)); } catch (error) { log(`auto setup state write failed: ${error.message}`); }
+  log(`auto setup: installing v${version}`);
+  return Promise.resolve()
+    .then(() => setup(repoRoot))
+    .then((result) => {
+      const current = readJson(p.autoSetup);
+      if (current?.version !== version || current?.pid !== process.pid) return current || {state: 'skipped'};
+      const logText = [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
+      const detail = logText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).at(-1) || '';
+      const baseError = result.error || '后台初始化失败';
+      // The captured child reports a generic exit code; surface its last line
+      // (the download/certificate error the installer printed) to the console.
+      const error = /^命令(退出码|超时)/.test(baseError) && detail
+        ? `${baseError}：${detail.slice(0, 240)}`
+        : baseError;
+      const next = result.ok
+        ? {version, state: 'ok', pid: null, startedAt, finishedAt: new Date(now()).toISOString()}
+        : {
+          version, state: 'failed', pid: null, startedAt, finishedAt: new Date(now()).toISOString(),
+          error, log: logText.slice(-4000)
+        };
+      try { atomic(p.autoSetup, JSON.stringify(next, null, 2)); } catch { /* the console still reports the live failure */ }
+      log(`auto setup: ${next.state}${next.error ? ` (${next.error})` : ''}`);
+      return next;
+    })
+    .catch((error) => {
+      const next = {
+        version, state: 'failed', pid: null, startedAt, finishedAt: new Date(now()).toISOString(),
+        error: String(error?.message || error)
+      };
+      try { atomic(p.autoSetup, JSON.stringify(next, null, 2)); } catch { /* best effort */ }
+      log(`auto setup: failed (${next.error})`);
+      return next;
+    });
 }
 
 // One-click upgrades run the installer in a detached worker: Magpie replaces

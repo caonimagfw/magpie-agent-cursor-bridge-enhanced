@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.84（首次安装自动启动与无模型待机启动，引擎 0.2.35）
+
+- **首次安装 / 升级自动启动**：插件宿主（`control/host.js`）启动控制服务时调用 `maybeAutoSetup`：缺少 `installation.json`、安装版本与当前插件不一致（覆盖 Magpie 市场更新只替换插件文件、不执行 `setup.command` 的情况）或 release 缺失时，自动执行 `setup.command` / `install.js setup` 完成初始化并启动后台，不再要求用户先点「启动」；已安装且版本一致时不打扰，用户手动「停止」后也不会被宿主重载自动拉起。进度写入 `auto-setup.json`，控制台显示「正在自动初始化…」或失败原因（附安装器最后一行输出）并可点「启动」重试；同版本运行中或已失败不会在宿主重载时重复触发，遗留的死亡 pid 记录会被新尝试接管。
+- **无供应商模型待机启动（引擎 0.2.35）**：允许空模型目录与空选中模型。引擎 `catalogue()` 接受 `models: []`、`model: ""`；`replace_bridge_models` 允许空目录清空模型表；`set_bridge_default_model_hash` 接受 `Option<&str>`，空选择清除默认模型哈希；热更新时目录从空变为有模型或再次清空均自动生效，无需重启。插件 `lib/config.js` 的 `validate()` 相应放宽；`bridge.js` 在 Magpie 尚无可用供应商模型（`/v1/models` 为空）且 `connection.json` 缺失或仅为部分文件时合成 standby 连接（网关取 Magpie `gateway.json`，回退 `127.0.0.1:3425/v1`，Key 为固定 agent key `magpie-cursor-bridge`）；`supervisor` 在空目录下仍启动原生引擎并挂好代理，发布 `standby`（等待模型）状态，模型连接后热切换到 `connected` 同一引擎 PID，显式断开（`enabled: false` 或仍有模型时移除连接）仍停止引擎并还原代理；服务端 / CLI 对无模型场景的校验同步放宽。
+- **控制台与自检**：新增「等待模型」状态与琥珀色状态点；「连接模型」卡片文案改为说明引擎已就绪、连接后模型自动同步；自动初始化进行中/失败通过提示条显示，成功或安装完成后自动清除；分层自检接受 `standby` 并在无连接待机时用固定 agent key 检查网关、跳过模型请求。
+- **测试**：新增自动初始化（首次、版本升级、失败不重试、输出行提取、并发保护、死亡 pid 接管）6 项、连接解析与配置 3 项、监督器 standby→connected 热切换 2 项、自检待机 1 项；全量 395 项（370 通过、25 项 Windows 用例跳过、0 失败）。引擎新增空目录待机、空选择保留目录、非空选择越界拒绝、默认哈希设置/清除与空目录替换用例，`cargo test -p cursor-server` 与严格 clippy 通过。
+- **实测**：引擎空目录启动 `ready models=0` → 写入模型 `catalogue models=2` → 清空 `catalogue models=0`；隔离环境监督器端到端验证 standby→connected（同一引擎 PID、effective 自动更新）→ 显式断开（引擎退出）→ 重连；真机由插件宿主自动触发初始化并成功安装 0.2.84、后台服务与引擎正常运行。
+- **引擎**：升级至 0.2.35，五平台引擎从 `engine-0.2.35` 重建，`engineAssets` 指向 `v0.2.84`。
+- 版本号升至 0.2.84。
+
 ## 0.2.83（Windows 非默认安装目录 Grok Build 版本检测修复）
 
 - **现象**（issue #31，Windows）：Grok Build 安装在非 C 盘或其他自定义目录时，控制台概览的「Grok Build」显示「未检测到」；同一安装的模型与代理功能不受影响。

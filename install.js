@@ -158,7 +158,7 @@ try {
           try { windowsLaunch=installWindowsLaunchEntry({root:p.root,home:p.home}); }
           catch(error) { console.log(`Windows 启动入口未安装：${error.message}`); }
         }
-        console.log(`已安装 v${manifest.version}。在 Magpie → Agents 选择 Grok Build（Cursor）· Magpie Bridge 和模型；首次连接后重启 Grok Build。`);
+        console.log(`已安装 v${manifest.version}，后台已启动。未配置供应商模型时以「等待模型」待机运行；在 Magpie → Agents 选择 Grok Build（Cursor）· Magpie Bridge 和模型后会自动同步，首次连接后重启 Grok Build。`);
         if(cliWrapper) console.log(cliWrapper.onPath
           ? '已安装 cursor-agent 包装器：用 cursor-agent-bridge 启动命令行版即可使用同一套模型。'
           : `已安装 cursor-agent 包装器（${cliWrapper.path}），该目录不在 PATH；可在控制台「Cursor CLI 接管」中复制完整启动命令。`);

@@ -3,6 +3,7 @@ import net from 'node:net';
 import path from 'node:path';
 import tls from 'node:tls';
 import {version} from '../version.js';
+import {MAGPIE_AGENT_KEY} from '../lib/config.js';
 
 // Layered self-test. It verifies the pieces that can fail independently:
 // installation, Magpie connection, engine liveness, the local proxy port, the
@@ -113,7 +114,12 @@ export async function runSelfTest({
       checks.push({id, label, ok: false, detail: String(error?.message || error), durationMs: now() - started});
     }
   };
+  // Standby means the engine is running with an empty catalogue before any
+  // provider model exists in Magpie: there is no connection file yet, but the
+  // bridge itself is healthy and waiting for models.
+  const waiting = runtime?.state === 'standby' && (!connection?.enabled || !connection.model);
   const gateway = connection?.gateway || (gatewayBase ? `${gatewayBase.replace(/\/$/, '')}/v1` : null);
+  const gatewayKey = connection?.key || (waiting ? MAGPIE_AGENT_KEY : null);
 
   await add('installation', '插件版本', () => {
     if (!installation?.version) throw new Error('找不到 installation.json；请先运行 setup.command');
@@ -121,15 +127,17 @@ export async function runSelfTest({
   });
 
   await add('connection', 'Magpie 连接', () => {
+    if (waiting) return '等待配置模型（Magpie 暂无供应商模型）';
     if (!connection?.enabled) throw new Error('尚未在 Magpie 中连接模型');
-    if (!connection.model || !connection.key || !connection.gateway) throw new Error('connection.json 缺少模型、密钥或网关地址');
+    if (!connection.key || !connection.gateway) throw new Error('connection.json 缺少密钥或网关地址');
+    if (!connection.model) return '等待选择模型';
     return connection.model;
   });
 
   await add('runtime', '后台与引擎', () => {
-    if (runtime?.state !== 'connected') throw new Error(`状态为 ${runtime?.state || '未知'}，不是 connected`);
+    if (!['connected', 'standby'].includes(runtime?.state)) throw new Error(`状态为 ${runtime?.state || '未知'}，不是 connected/standby`);
     if (!Number.isInteger(runtime.pid) || !alive(runtime.pid)) throw new Error('原生引擎未运行');
-    return `PID ${runtime.pid}`;
+    return runtime.state === 'standby' ? `PID ${runtime.pid} · 等待模型` : `PID ${runtime.pid}`;
   });
 
   await add('proxy', '代理端口', async () => {
@@ -149,19 +157,19 @@ export async function runSelfTest({
 
   await add('gateway', 'Magpie 网关', async () => {
     if (!gateway) throw new Error('找不到 Magpie 网关地址');
-    if (!connection?.key) throw new Error('缺少 Magpie 网关密钥');
+    if (!gatewayKey) throw new Error('缺少 Magpie 网关密钥');
     const {response, body} = await fetchJson(fetchImpl, `${gateway.replace(/\/$/, '')}/models`, {
-      headers: {Authorization: `Bearer ${connection.key}`, 'User-Agent': USER_AGENT}
+      headers: {Authorization: `Bearer ${gatewayKey}`, 'User-Agent': USER_AGENT}
     }, 8000);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     if (!Array.isArray(body?.data)) throw new Error('模型目录格式无效');
-    if (connection.model && !body.data.some((entry) => entry?.id === connection.model)) {
+    if (connection?.model && !body.data.some((entry) => entry?.id === connection.model)) {
       throw new Error(`当前模型 ${connection.model} 不在目录中`);
     }
     return `${body.data.length} 个模型`;
   });
 
-  if (includeModel) {
+  if (includeModel && !waiting) {
     await add('model', '模型请求', async () => {
       if (!gateway || !connection?.key || !connection.model) throw new Error('缺少网关、密钥或模型');
       const started = now();
@@ -176,7 +184,14 @@ export async function runSelfTest({
       return `${Math.round(now() - started)}ms · ${String(text).trim().slice(0, 40)}`;
     });
   } else {
-    checks.push({id: 'model', label: '模型请求', ok: true, skipped: true, detail: '未勾选，未发送模型请求', durationMs: 0});
+    checks.push({
+      id: 'model',
+      label: '模型请求',
+      ok: true,
+      skipped: true,
+      detail: waiting ? '等待模型，未发送模型请求' : '未勾选，未发送模型请求',
+      durationMs: 0
+    });
   }
 
   return {

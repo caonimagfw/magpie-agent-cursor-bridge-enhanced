@@ -118,6 +118,7 @@ code { font: 11.5px var(--magpie-code, var(--code)); padding: 1px 5px; border-ra
 .port { display: inline-flex; align-items: center; height: 26px; padding: 0 9px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line-2); font: 11.5px var(--magpie-code, var(--code)); color: var(--magpie-muted, var(--muted)); }
 .dot { position: relative; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex-shrink: 0; box-shadow: 0 0 0 3px color-mix(in srgb, var(--muted) 18%, transparent); }
 .dot[data-state="connected"] { background: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 18%, transparent); }
+.dot[data-state="standby"] { background: var(--amber); box-shadow: 0 0 0 3px color-mix(in srgb, var(--amber) 18%, transparent); }
 .dot[data-state="paused"] { background: var(--amber); box-shadow: 0 0 0 3px color-mix(in srgb, var(--amber) 18%, transparent); }
 .dot[data-state="error"] { background: var(--red); box-shadow: 0 0 0 3px color-mix(in srgb, var(--red) 18%, transparent); }
 /* 已连接时向外扩散一圈光环：状态一眼可辨，且不改变圆点本身的可点击区域。

@@ -1,6 +1,6 @@
 # Grok Build（Cursor）· Magpie Bridge 插件使用教程
 
-> 适用版本：`0.2.46`。本文控制台截图来自真实实例；本地路径、PID、模型名与部分列表已脱敏或替换为示例数据。
+> 适用版本：`0.2.84`。本文控制台截图来自真实实例；本地路径、PID、模型名与部分列表已脱敏或替换为示例数据。
 
 ---
 
@@ -182,7 +182,7 @@ Bridge 会把 `group/<id>` 当作一个普通模型同步到 Grok Build 菜单�
 | 项目 | 要求 |
 |---|---|
 | Grok Build（Cursor） | 3.28.x ～ 3.33.30 为已实测范围（3.33.30 已验证）；更高版本控制台会标记「未验证」 |
-| Magpie | 已安装、正在运行，且至少有一个可用模型 |
+| Magpie | 已安装并正在运行；首次安装时可以先不配置供应商模型，桥接会以待机「等待模型」启动 |
 | 平台 | macOS（Apple Silicon / Intel）、Windows x64、Linux x64 / arm64 |
 | 权限 | macOS 首次信任证书需系统授权；Windows 首次信任证书需一次管理员确认；Linux 无需 root |
 
@@ -197,18 +197,18 @@ Bridge 会把 `group/<id>` 当作一个普通模型同步到 Grok Build 菜单�
 在 **Magpie → Plugins** 添加快捷安装地址（固定版本）：
 
 ```text
-github:<owner>/magpie-agent-cursor-bridge-enhanced#v0.2.46
+github:<owner>/magpie-agent-cursor-bridge-enhanced#v0.2.84
 ```
 
 完整地址见 README 顶部的安装地址，把末尾 tag 换成目标版本即可。
 
-安装后在对应插件目录执行一次初始化：
+安装后插件宿主会自动执行初始化并启动后台服务，无需手动点「启动」；若需手动重试，可在对应插件目录执行：
 
 ```sh
 bash "$HOME/.config/magpie/plugins/node_modules/magpie-agent-cursor-bridge/setup.command"
 ```
 
-Windows 可直接打开 **Grok Build（Cursor）· Magpie Bridge** 行菜单 →「桥接控制台」，点「启动」。
+Windows 若需手动重试，可打开 **Grok Build（Cursor）· Magpie Bridge** 行菜单 →「桥接控制台」，点「启动」或按提示重试。
 
 ### 4.2 本机源码安装
 
@@ -219,7 +219,7 @@ bash setup.command
 
 初始化会完成：版本与 SHA-256 校验、按当前平台下载原生引擎（首次约 50–80 MB，来自 GitHub Release 资产）、生成本机 CA 并信任、stage 运行目录、注册 Magpie 插件、启动后台服务。离线安装可把对应资产放到 `CURSOR_BRIDGE_ENGINE_ASSET_DIR` 指定目录后重跑 setup。之后在 **Magpie → Agents** 选择 **Grok Build（Cursor）· Magpie Bridge** 和一个模型，重启 Grok Build 即可。
 
-> 未选择模型时原生引擎处于「等待连接」待机状态，这不是故障。
+> 未配置供应商模型或未选择模型时，原生引擎仍会启动并挂好代理，控制台显示「等待模型」；之后在 Magpie 配置并连接模型即可自动同步，不是故障。
 
 ### 4.3 在 Magpie 连接模型
 
@@ -377,7 +377,8 @@ Bridge 控制台的入口有三个位置，打开的是同一个本机页面 `ht
 |---|---|
 | 控制台提示「控制口令无效」 | 插件重载 / 升级后旧页面令牌过期；点「刷新页面」重新获取 |
 | 点了「停止」后 Grok Build 还能用吗 | 会还原 Grok Build 代理，Grok Build 回到原官方路径；再次点「启动」恢复桥接。停止不是卸载 |
-| 原生引擎「等待连接」 | 尚未在 Magpie → Agents 选择模型；这是正常待机状态 |
+| 安装或升级后是否要手动点「启动」 | 不需要：插件宿主会自动初始化并启动后台；自动初始化失败时控制台会显示原因，可点「启动」重试 |
+| 原生引擎「等待模型」 | 尚未配置供应商模型或尚未在 Magpie → Agents 选择模型；引擎已待机就绪，配置并连接模型后会自动同步，不是故障 |
 | 启动失败，日志提到证书 | 重新运行 `setup.command`；Windows 确认一次管理员授权，Linux 检查 `argv.json` / NSS |
 | 端口被占用 | 关闭重复的桥接实例；必要时在 Magpie 面板修改控制端口 |
 | 日志出现协议解码失败 | Grok Build 私有协议可能已变化；先运行分层自检，再升级桥接或回退 Grok Build |

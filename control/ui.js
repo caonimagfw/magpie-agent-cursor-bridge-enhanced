@@ -7,6 +7,7 @@
   const tokenHeader = 'x-magpiebridge-token';
   const STATES = {
     connected: {label: '已连接', kind: 'connected'},
+    standby: {label: '等待模型', kind: 'standby'},
     disconnected: {label: '未连接', kind: 'idle'},
     paused: {label: '已暂停', kind: 'paused'},
     error: {label: '错误', kind: 'error'},
@@ -279,6 +280,7 @@ Rules:
 
   function notice(message, kind = 'ok') {
     const box = $('notice');
+    delete box.dataset.auto;
     if (!message) { box.hidden = true; box.textContent = ''; return; }
     box.hidden = false;
     box.dataset.kind = kind;
@@ -307,8 +309,8 @@ Rules:
       else if (previous) select.value = previous;
       agentModels = {at: Date.now(), models: data.models, connected: Array.isArray(data.connected) ? data.connected : null};
       $('agentHint').textContent = data.models.length
-        ? '连接后原生引擎自动启动'
-        : 'Magpie 里还没有可用的模型，请先在 Magpie 中添加供应商或模型';
+        ? '连接后模型会自动同步到 Grok Build 菜单'
+        : 'Magpie 里还没有可用的模型；可在 Magpie 添加供应商或模型后再连接';
     } catch (error) {
       agentModels = {at: 0, models: null, connected: null};
       $('agentHint').textContent = `读取模型失败：${error.message}`;
@@ -324,11 +326,11 @@ Rules:
     }
     busy = '连接模型';
     setBusy(true);
-    $('agentHint').textContent = '正在通过 Magpie 连接并启动引擎…';
+    $('agentHint').textContent = '正在通过 Magpie 连接模型…';
     try {
       const result = await api('/api/agent/connect', {method: 'POST', body: {model}});
       if (result.overview) render(result.overview);
-      notice('已连接模型，原生引擎会自动启动；重启 Grok Build 后代理设置生效。', 'ok');
+      notice('已连接模型，模型会自动同步到 Grok Build 菜单；重启 Grok Build 后代理设置生效。', 'ok');
       $('agentHint').textContent = '';
       agentModels = {at: 0, models: null, connected: null};
     } catch (error) {
@@ -391,18 +393,29 @@ Rules:
     const models = runtime?.models ?? overview.connection?.models ?? 0;
     $('stateText').textContent = runtime
       ? `${state.label}${model ? ` · ${model}` : ''}${models ? ` · ${models} 个模型` : ''}`
-      : (overview.connection?.exists ? '后台未运行' : '尚未连接');
+      : (overview.autoSetup?.state === 'running'
+        ? '正在自动初始化…'
+        : (overview.connection?.exists ? '后台未运行' : '尚未连接'));
 
-    // A missing connection is the normal state right after install: the engine
-    // stays stopped until a model is chosen. Offer that choice right here so a
-    // fresh install never looks broken.
+    // A missing connection is normal right after install: without provider
+    // models the engine runs in standby (等待模型), and connecting a model later
+    // syncs it into the menu without pressing 启动.
     const needsModel = overview.serviceSupported !== false && (!overview.connection?.exists || !overview.connection?.enabled);
     $('agentCard').hidden = !needsModel;
     if (needsModel) loadAgentModels();
 
+    const autoSetup = overview.autoSetup;
+    const autoText = autoSetup?.state === 'running'
+      ? '正在自动初始化桥接后台（首次安装或升级），完成后会自动启动…'
+      : (autoSetup?.state === 'failed'
+        ? `后台初始化失败：${autoSetup.error || '未知错误'}；请点「启动」重试。`
+        : '');
     const warning = runtime?.warning || runtime?.reason || '';
     if (warning) notice(warning, runtime?.state === 'error' ? 'error' : 'warning');
-    else if (!quiet || $('notice').dataset.kind === 'warning') notice('');
+    else if (autoText) {
+      notice(autoText, autoSetup.state === 'failed' ? 'error' : 'info');
+      $('notice').dataset.auto = autoSetup.state;
+    } else if (!quiet || $('notice').dataset.kind === 'warning' || $('notice').dataset.auto) notice('');
 
     serviceSupported = overview.serviceSupported !== false;
     for (const id of ['start', 'restart']) {
@@ -493,11 +506,11 @@ Rules:
         ? `运行中 · PID ${overview.engine.pid}`
         : (runtime?.state === 'error'
           ? '启动失败'
-          : (runtime?.state === 'connected'
+          : (runtime?.state === 'connected' || runtime?.state === 'standby'
             ? '启动中…'
             : (overview.supervisor?.alive ? '等待连接' : '未运行'))), {
-        tone: overview.engine.alive ? 'ok' : (runtime?.state === 'error' || runtime?.state === 'connected' ? 'warn' : ''),
-        title: !overview.engine.alive && !overview.connection?.exists ? '在下方选择模型后，引擎会自动启动' : ''
+        tone: overview.engine.alive ? 'ok' : (runtime?.state === 'error' || runtime?.state === 'connected' || runtime?.state === 'standby' ? 'warn' : ''),
+        title: !overview.engine.alive && !overview.connection?.exists ? '无模型时引擎会以待机模式启动；配置并连接模型后自动生效' : ''
       }),
       item('代理端口', runtime?.proxy || '—', {mono: true}),
       item('后端端口', runtime?.backend || '—', {mono: true}),

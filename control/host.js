@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {createControlServer} from './server.js';
+import {createControlServer, maybeAutoSetup} from './server.js';
 import platform from '../lib/platform.js';
 
 // Magpie loads this Bun module as the plugin's server side and keeps it for
@@ -63,6 +63,7 @@ let desired = DEFAULT_PORT;
 let binding = false;
 let stopped = false;
 let lastError = '';
+let autoSetupStarted = false;
 
 async function ensure(log) {
   if (stopped || current || binding || !desired) return;
@@ -112,6 +113,13 @@ export default {
     }, 2000);
     tick.unref?.();
     ensure(log);
+    // Installing or upgrading the plugin initialises and starts the background
+    // bridge once, without waiting for the user to press 启动. The state file
+    // guards against repeated attempts while the host reloads.
+    if (!autoSetupStarted) {
+      autoSetupStarted = true;
+      maybeAutoSetup(repoRoot, {log}).catch((error) => log(`auto setup failed: ${error?.message || error}`));
+    }
     process.once('exit', () => {
       stopped = true;
       clearInterval(tick);

@@ -133,6 +133,42 @@ test('an inactive connection never starts the engine',async()=>{
   assert.equal(disconnected.engineMode,null);
 });
 
+const STANDBY=JSON.stringify({enabled:true,gateway:'http://127.0.0.1:3425/v1',key:'test-only',model:'',models:[]});
+
+test('a standby connection with no models starts the engine and publishes standby',async()=>{
+  const h=harness({
+    connection:()=>STANDBY,
+    maxTicks:1,
+    catalogue:(connection)=>({...connection})
+  });
+  await h.supervisor.run();
+  assert.equal(h.state.spawns.length,1,'the engine starts before any provider model exists');
+  const standby=h.state.publishes.find(entry=>entry.state==='standby');
+  assert.ok(standby);
+  assert.equal(standby.models,0);
+  assert.equal(standby.model,null);
+  assert.equal(standby.proxy,'http://127.0.0.1:58160');
+  assert.equal(standby.pid,4242);
+  assert.deepEqual(h.state.effective,[{enabled:true,gateway:'http://127.0.0.1:3425/v1',key:'test-only',model:'',models:[]}]);
+  assert.equal(h.state.publishes.some(entry=>entry.state==='connected'),false);
+});
+
+test('models connecting later move standby to connected without restarting the engine',async()=>{
+  let reads=0;
+  const h=harness({
+    connection:()=>reads++===0?STANDBY:CONNECTION,
+    maxTicks:2,
+    catalogue:(connection)=>({...connection})
+  });
+  await h.supervisor.run();
+  assert.equal(h.state.spawns.length,1,'the running standby engine is kept');
+  assert.ok(h.state.publishes.some(entry=>entry.state==='standby'));
+  assert.ok(h.state.publishes.some(entry=>entry.state==='connected'));
+  assert.equal(h.state.children[0].kills.length,1,'only the final shutdown terminates the engine');
+  assert.equal(h.state.effective.length,2,'the real catalogue is hot-written once');
+  assert.equal(h.state.effective.at(-1).models.length,1);
+});
+
 test('a transient gateway failure keeps the engine and recovers on the next refresh',async()=>{
   let calls=0;
   const h=harness({
