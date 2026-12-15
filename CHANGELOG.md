@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.80（Task 子代理继承父代理推理强度与 Fast，引擎 0.2.33）
+
+- **引擎 0.2.33（修复子代理没有推理强度）**：Grok Build 的 Task / Multitask 子代理请求此前 `reasoning_effort` 为空、`fast=0`，父代理则是 `max` / `fast=1`。原因是 Cursor 客户端解析 Task `model` 参数后只把裸父模型 id 传给子代理 run，`requested_model` 不带父代理选中的 `context` / `reasoning` / `fast`；桥接 Anthropic 模型配置显式 `anthropic_thinking_effort: none`，不补默认思考档位，发往上游的 `/v1/messages` 没有 `output_config.effort`，Magpie 请求日志也就没有「推理强度」行。
+- **修复（引擎）**：会话注册表按请求 ID 保留解析后的模型选择（最近 256 条快照）；子代理请求带 `x-parent-request-id` 父请求头且自身未携带 reasoning 参数时，若与父请求是同一模型，继承父请求的 reasoning effort、fast 标志与上下文档位（不同模型不继承）。曾尝试把 Task `model` 注入为目录变体字符串 `hash[context=…,reasoning=…,fast=…]`，真机实测会被 Cursor 原样发往官方上游并报 `ERROR_BAD_MODEL_NAME`，因此保持注入裸模型 id。
+- **可观测性**：新增 INFO 日志 `resolved run model`（model_id / effort / fast / context / subagent / inherited）。
+- **真机回归**（本机 Grok Build 3.34，Opus 1M Max Fast）：
+  - 同步子代理（`run_in_background=false`）：父请求 max/fast → 子代理请求 `subagent=true inherited=true`、effort=max、fast=1 → 执行 Shell `echo subagent-work-ok` → 子代理 `Run ended Completed` → Task 结果（含 Subagent ID 与输出）提交进父会话 → 父代理第二轮请求（max/fast）汇总回复成功。
+  - 异步后台子代理（`run_in_background=true`）：父请求启动 Task 后结束本轮 → 子代理同样继承 max/fast 并执行 Shell 命令 → 完成后桥接 `background completion delivered to parent` / `waking parent for background completion` → 父代理被唤醒并汇报子代理结果；客户端随后重发的完成通知被去重并在自身 stream 正常结束，无重试循环。
+  - 验证后已把本机子代理模式恢复为用户原设置 `sync`。
+- **验证**：引擎单元与集成测试全部通过、严格 clippy 无警告；五平台引擎（darwin-arm64 / darwin-x64 / win32-x64 / linux-x64 / linux-arm64）从 `engine-0.2.33` 构建；插件测试 373 项（350 通过，23 项 Windows 用例跳过）。
+- **引擎**：升级至 0.2.33，`engineAssets` 指向 `v0.2.80`。
+- 版本号升至 0.2.80。
+
 ## 0.2.79（控制台模型顺序与未连接标注，引擎 0.2.32）
 
 - **引擎 0.2.32（控制台模型顺序完全生效）**：此前引擎解析 `effective.json` 时按 `m.id != c.model` 把当前选中模型强制排到目录第 0 位，控制台 `modelOrder` 调整的顺序在 Grok Build 列表里总被选中模型抢占第一。现在 `catalogue()` 保留控制台应用 `modelOrder` 后的顺序；选中模型改由 `service_settings.bridge_default_model_hash` 单独记录，`GetDefaultModel` / `GetDefaultModelForCli` 优先返回该模型（哈希缺失或失效时回退第一行），保持新会话默认模型行为不变；引擎每 2 秒热更新连接文件时同时更新默认模型哈希与目录。
