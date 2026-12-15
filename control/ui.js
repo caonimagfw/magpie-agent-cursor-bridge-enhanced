@@ -97,7 +97,7 @@ Rules:
   let lastOverview = null;
   let dbData = null;
   let dbLoading = false;
-  let agentModels = {at: 0, models: null};
+  let agentModels = {at: 0, models: null, connected: null};
   let pendingClean = null;
   let cleaning = false;
   let agentCli = {at: 0, data: null, loading: false};
@@ -305,12 +305,12 @@ Rules:
       select.replaceChildren(...data.models.map((model) => new Option(model.name || model.id, model.id)));
       if (data.current) select.value = data.current;
       else if (previous) select.value = previous;
-      agentModels = {at: Date.now(), models: data.models};
+      agentModels = {at: Date.now(), models: data.models, connected: Array.isArray(data.connected) ? data.connected : null};
       $('agentHint').textContent = data.models.length
         ? '连接后原生引擎自动启动'
         : 'Magpie 里还没有可用的模型，请先在 Magpie 中添加供应商或模型';
     } catch (error) {
-      agentModels = {at: 0, models: null};
+      agentModels = {at: 0, models: null, connected: null};
       $('agentHint').textContent = `读取模型失败：${error.message}`;
     }
   }
@@ -330,7 +330,7 @@ Rules:
       if (result.overview) render(result.overview);
       notice('已连接模型，原生引擎会自动启动；重启 Grok Build 后代理设置生效。', 'ok');
       $('agentHint').textContent = '';
-      agentModels = {at: 0, models: null};
+      agentModels = {at: 0, models: null, connected: null};
     } catch (error) {
       $('agentHint').textContent = `连接失败：${error.message}`;
       notice(`连接失败：${error.message}`, 'error');
@@ -608,9 +608,9 @@ Rules:
     if (!agentModels.models) {
       try {
         const data = await api('/api/agent/models');
-        agentModels = {at: Date.now(), models: data.models};
+        agentModels = {at: Date.now(), models: data.models, connected: Array.isArray(data.connected) ? data.connected : null};
       } catch {
-        agentModels = {at: Date.now(), models: []};
+        agentModels = {at: Date.now(), models: [], connected: null};
       }
     }
     const ids = (agentModels.models || []).map((model) => model.id);
@@ -648,42 +648,67 @@ Rules:
     $('modelNamesState').textContent = '正在读取…';
     try {
       let models = agentModels.models?.length ? agentModels.models : null;
+      let connected = Array.isArray(agentModels.connected) ? agentModels.connected : null;
       if (!models) {
         try {
-          models = (await api('/api/agent/models')).models || [];
+          const data = await api('/api/agent/models');
+          models = data.models || [];
+          connected = Array.isArray(data.connected) ? data.connected : null;
+          agentModels = {at: Date.now(), models, connected};
         } catch {
           models = [];
         }
       }
       // `overview.connection.models` is a count; the catalogue itself lives in
-      // modelList (fallback for an offline Magpie gateway).
-      if (!models.length) models = overview.connection?.modelList || [];
+      // modelList (fallback for an offline Magpie gateway). Everything in that
+      // recorded copy is connected, so it doubles as the connected list.
+      if (!models.length) {
+        models = overview.connection?.modelList || [];
+        connected = models.map((model) => model.id);
+      }
       if (!models.length) {
         // Keep the section editable as soon as a catalogue appears, but do not
         // hit the gateway on every two-second status poll while it is down.
-        renderModelNameRows([], {});
+        renderModelNameRows([], {}, null);
         modelNamesRetryAt = Date.now() + 15000;
         return;
       }
-      renderModelNameRows(models, overview.settings?.values || {});
+      renderModelNameRows(models, overview.settings?.values || {}, connected);
       modelNamesFilled = true;
     } catch {
       // A malformed overview must not leave the section half-built and silent.
-      renderModelNameRows([], {});
+      renderModelNameRows([], {}, null);
       modelNamesRetryAt = Date.now() + 15000;
     } finally {
       modelNamesLoading = false;
     }
   }
 
-  function renderModelNameRows(models, saved) {
+  // Same ranking rule as lib/bridge-settings.js applyModelPreferences: ids in
+  // modelOrder keep that order, the rest follow in Magpie catalogue order.
+  // Keeping the console's row order equal to the menu order means a save from
+  // the table never overwrites the user's order with catalogue order.
+  function orderModelRows(models, modelOrder) {
+    const rank = new Map((modelOrder || []).map((id, index) => [id, index]));
+    return (models || [])
+      .map((model, index) => ({model, index}))
+      .sort((a, b) => {
+        const ra = rank.has(a.model?.id) ? rank.get(a.model.id) : Number.MAX_SAFE_INTEGER;
+        const rb = rank.has(b.model?.id) ? rank.get(b.model.id) : Number.MAX_SAFE_INTEGER;
+        return ra === rb ? a.index - b.index : ra - rb;
+      })
+      .map((entry) => entry.model);
+  }
+
+  function renderModelNameRows(models, saved, connected) {
     const body = $('modelNameRows');
     const savedNames = saved?.modelNames || {};
     const savedEndpoints = saved?.modelEndpoints || {};
     const hidden = new Set(saved?.modelHidden || []);
+    const connectedSet = Array.isArray(connected) ? new Set(connected) : null;
     const seen = new Set();
     const rows = [];
-    for (const model of models || []) {
+    for (const model of orderModelRows(models, saved?.modelOrder)) {
       if (!model?.id || seen.has(model.id)) continue;
       seen.add(model.id);
       const tr = document.createElement('tr');
@@ -718,18 +743,31 @@ Rules:
       handle.title = '拖动调整顺序';
       dragCell.append(handle);
       const modelCell = document.createElement('td');
+      const modelWrap = document.createElement('span');
+      modelWrap.className = 'model-name-wrap';
       const modelName = document.createElement('span');
       modelName.className = 'model-label';
       modelName.textContent = model.name || model.id;
       modelName.title = model.id;
-      modelCell.append(modelName);
+      modelWrap.append(modelName);
+      const unconnected = !!connectedSet && !connectedSet.has(model.id);
+      if (unconnected) {
+        const tag = document.createElement('span');
+        tag.className = 'model-offline-tag';
+        tag.textContent = '未连接';
+        tag.title = '未在 Magpie 中为 Grok Build 勾选该模型，不会出现在 Grok Build 菜单；请在 Magpie 的 Agents 页面勾选';
+        modelWrap.append(tag);
+      }
+      modelCell.append(modelWrap);
       const showCell = document.createElement('td');
       showCell.className = 'show-col';
       const show = document.createElement('input');
       show.type = 'checkbox';
       show.dataset.showModel = model.id;
       show.checked = !hidden.has(model.id);
-      show.title = show.checked ? '在 Grok Build 菜单中显示' : '已从 Grok Build 菜单隐藏';
+      show.title = unconnected
+        ? '未连接：该模型不在 Magpie 为 Grok Build 选中的模型目录中，不会出现在 Grok Build 菜单'
+        : (show.checked ? '在 Grok Build 菜单中显示' : '已从 Grok Build 菜单隐藏');
       showCell.append(show);
       const nameCell = document.createElement('td');
       const input = document.createElement('input');
@@ -781,11 +819,14 @@ Rules:
     $('modelNamesTable').hidden = rows.length === 0;
     const custom = [...seen].filter((id) => savedNames[id]).length;
     const hiddenCount = [...seen].filter((id) => hidden.has(id)).length;
+    const unconnectedCount = connectedSet
+      ? [...seen].filter((id) => !connectedSet.has(id)).length
+      : 0;
     $('modelNamesState').textContent = rows.length
-      ? `${rows.length} 个模型${custom ? ` · ${custom} 个自定义` : ''}${hiddenCount ? ` · ${hiddenCount} 个隐藏` : ''}`
+      ? `${rows.length} 个模型${custom ? ` · ${custom} 个自定义` : ''}${hiddenCount ? ` · ${hiddenCount} 个隐藏` : ''}${unconnectedCount ? ` · ${unconnectedCount} 个未连接` : ''}`
       : '当前没有模型目录';
     $('modelNamesHint').textContent = rows.length
-      ? '名称、菜单勾选与请求格式只影响 Grok Build 的模型菜单和发给 Magpie 的请求协议，不改变模型 ID、路由与计费；留空使用 Magpie 原名。行内「保存」保存该行的显示名与请求格式，勾选「菜单」后点「保存全部」应用，保存后约 2–4 秒写入引擎目录。切换请求格式会重新生成模型 ID，保存后请到 Grok Build（Cursor）的模型菜单刷新列表，并在新会话中重新选择模型。'
+      ? '拖动排序、勾选「菜单」、设置显示名与请求格式；「未连接」模型不会出现在 Grok Build 菜单。'
       : '当前没有可用的模型目录；连接模型或刷新页面后即可在这里自定义显示名。';
     filterModelRows();
   }

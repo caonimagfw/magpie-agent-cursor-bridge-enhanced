@@ -12,8 +12,8 @@ if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
   exit 1
 fi
 rustup target list --installed | grep -qx x86_64-apple-darwin || rustup target add x86_64-apple-darwin
-git clone --branch engine-0.2.31 --depth 1 https://github.com/kingchen95272025/cursor-byok-enhanced.git "$bridge_build/source"
-[ "$(git -C "$bridge_build/source" rev-parse HEAD)" = 7fb4bc05ff6bad0026510e3fbb662179a4bdeca1 ]
+git clone --branch engine-0.2.32 --depth 1 https://github.com/kingchen95272025/cursor-byok-enhanced.git "$bridge_build/source"
+[ "$(git -C "$bridge_build/source" rev-parse HEAD)" = 944a3742969675a4f5c9fa9ebc524206745663a5 ]
 # aws-lc-sys drives CMake, which needs the explicit architecture when the host
 # and target differ; cc-based crates pick up -arch x86_64 from the Rust target.
 CMAKE_OSX_ARCHITECTURES=x86_64 \

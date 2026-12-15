@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.79（控制台模型顺序与未连接标注，引擎 0.2.32）
+
+- **引擎 0.2.32（控制台模型顺序完全生效）**：此前引擎解析 `effective.json` 时按 `m.id != c.model` 把当前选中模型强制排到目录第 0 位，控制台 `modelOrder` 调整的顺序在 Grok Build 列表里总被选中模型抢占第一。现在 `catalogue()` 保留控制台应用 `modelOrder` 后的顺序；选中模型改由 `service_settings.bridge_default_model_hash` 单独记录，`GetDefaultModel` / `GetDefaultModelForCli` 优先返回该模型（哈希缺失或失效时回退第一行），保持新会话默认模型行为不变；引擎每 2 秒热更新连接文件时同时更新默认模型哈希与目录。
+- **控制台（模型顺序与未连接标注）**：「模型显示名」表格按 `modelOrder` 排序渲染（未列出的按 Magpie 目录顺序跟随，规则与引擎一致），修复刷新页面后行顺序回到目录原序、以及「保存全部」可能把自定义顺序覆盖回目录序的问题。`/api/agent/models` 新增 `connected` 列表（用连接 key 请求网关，与 supervisor 同源；无连接时为 `null`），不在连接目录中的模型在名称旁标注琥珀色「未连接」徽标（悬停提示不会出现在 Grok Build 菜单），顶部统计显示未连接数量，说明文案同步更新。
+- **控制台说明**：模型显示名卡片的长说明收敛为一行简短提示（拖动排序、勾选菜单、请求格式与未连接标注），完整规则（排序即时保存、未连接模型来源、请求格式重算模型 ID、Cursor 自带 Settings → Models 开关独立、选中模型作为默认模型）收进标题旁的 `?` 悬浮/点击提示，保持控制台干净整洁。
+- **说明**：Grok Build 自带 Settings → Models 的开关是 Cursor 本地状态（`modelOverrideDisabled`），独立于控制台「菜单」勾选（`modelHidden`）；关闭的模型会被 Cursor 排到列表末尾且不进模型选择器，与桥接顺序无关。
+- **验证**：引擎 210 项单测与集成测试通过（新增顺序保留、默认模型哈希优先与回退用例），严格 clippy 无警告；插件 373 项测试（350 通过，23 项 Windows 用例跳过）；本机升级 0.2.79 + 引擎 0.2.32 实测 `AvailableModels` 返回顺序为 Sonnet→Opus→Fable→Haiku→MiniMax-M4→DeepSeek-V4.1-Flash→GPT-6.2 Sol→GPT-6.3 Astra，`GetDefaultModel` / `GetDefaultModelForCli` 仍返回当前选中的 Opus 哈希。
+- **引擎**：升级至 0.2.32，`engineAssets` 指向 `v0.2.79`。
+- 版本号升至 0.2.79。
+
 ## 0.2.78（请求协议切换动态自适应，无需手动重启）
 
 - **控制台切换动态生效**：在「请求协议选择」切换档位后，桥接写入 Cursor `disableHttp2` / `disableHttp1SSE` 两键；Grok Build 扩展宿主会热切换传输（结构化日志 `trigger: protocol_settings`）。3.34+ 的 `grok-agents` daemon 只在启动时读取协议，桥接会根据设置文件与 daemon 启动日志自动重载它（`SIGTERM` 后 Grok Build 约 2 秒内以新协议重新拉起），全程无需重启 Grok Build。加入约 2.5 秒冷静期等待扩展宿主感知设置变化，并避免对同一 PID 重复发送信号。

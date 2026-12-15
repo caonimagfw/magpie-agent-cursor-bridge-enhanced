@@ -6,6 +6,7 @@ import {execFile, spawn} from 'node:child_process';
 import {randomBytes, timingSafeEqual} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {read as readBridgeSettings, write as writeBridgeSettings, defaults as bridgeDefaults, rules as bridgeRules, modes as bridgeModes, subagentModes as bridgeSubagentModes, takeoverModes as bridgeTakeoverModes, httpProtocols as bridgeHttpProtocols, settingsFile} from '../lib/bridge-settings.js';
+import {gatewayModels} from '../lib/config.js';
 import {atomic, restoreProxy} from '../lib/settings.js';
 import {cursorCompatibility, compareVersions} from '../lib/compatibility.js';
 import {cursorNetworkFor} from '../lib/cursor-network.js';
@@ -253,6 +254,27 @@ export async function magpieCatalogue(home) {
         ? entry.magpie_label
         : (typeof entry.display_name === 'string' && entry.display_name ? entry.display_name : entry.id)
     }));
+}
+
+// The console lists the whole Magpie catalogue (including models Magpie has
+// not picked for this agent), so the table needs to know which ids actually
+// reach the connected agent. Ask the gateway with the connection key — the
+// same call the supervisor makes — and fall back to the copy recorded in
+// connection.json when the gateway is unreachable. `null` means there is no
+// active connection to compare against (the console then shows no badges).
+async function connectedModelIds(p) {
+  const connection = readConnection(p.connections);
+  if (!connection || connection.enabled !== true) return null;
+  try {
+    const live = await gatewayModels(connection);
+    if (Array.isArray(live?.models)) return live.models.map((model) => model.id);
+  } catch { /* gateway offline or the recorded connection is mid-write */ }
+  if (Array.isArray(connection.models)) {
+    return connection.models
+      .filter((model) => model && typeof model.id === 'string' && model.id)
+      .map((model) => model.id);
+  }
+  return null;
 }
 
 // A single model check from the model table. The catalogue is refreshed first
@@ -1722,12 +1744,13 @@ export function createControlServer({
         const p = paths(repoRoot);
         try {
           const models = await magpieCatalogue(p.home);
+          const connected = await connectedModelIds(p);
           let current = null;
           for (const candidate of p.connections) {
             const data = readJson(candidate);
             if (data?.model) { current = data.model; break; }
           }
-          return sendJson(res, 200, {ok: true, models, current});
+          return sendJson(res, 200, {ok: true, models, current, connected});
         } catch (error) {
           return sendJson(res, 200, {ok: false, error: String(error.message || error)});
         }

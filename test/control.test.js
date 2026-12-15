@@ -237,6 +237,57 @@ test('console lists Magpie models and connects the agent in one click', async (t
   assert.equal(unknown.status, 400);
 });
 
+test('console reveals which catalogue models the agent is connected to', async (t) => {
+  const home = fakeHome(t);
+  const previous = process.env.CURSOR_BRIDGE_HOME;
+  process.env.CURSOR_BRIDGE_HOME = home;
+  t.after(() => {
+    if (previous === undefined) delete process.env.CURSOR_BRIDGE_HOME;
+    else process.env.CURSOR_BRIDGE_HOME = previous;
+  });
+  const magpieDir = platformModule.magpieConfigDirFor(home);
+  fs.mkdirSync(magpieDir, {recursive: true});
+  const gateway = http.createServer((req, res) => {
+    // The open call backs the full catalogue editor; the keyed call returns
+    // only the models Magpie picked for this agent, exactly like the supervisor.
+    const picked = req.headers.authorization === 'Bearer secret';
+    res.writeHead(200, {'content-type': 'application/json'});
+    res.end(JSON.stringify({data: picked
+      ? [{id: 'group/opus', magpie_label: 'Opus · Group'}]
+      : [
+          {id: 'group/opus', magpie_label: 'Opus · Group'},
+          {id: 'group/sonnet', display_name: 'Sonnet'}
+        ]}));
+  });
+  await new Promise((resolve) => gateway.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => gateway.close(resolve)));
+  fs.writeFileSync(path.join(magpieDir, 'gateway.json'), JSON.stringify({addr: `127.0.0.1:${gateway.address().port}`}));
+
+  const p = paths(repoRoot);
+  const connection = {
+    enabled: true, gateway: `http://127.0.0.1:${gateway.address().port}/v1`, key: 'secret',
+    model: 'group/opus', models: [{id: 'group/opus'}]
+  };
+  fs.writeFileSync(p.connections[0], JSON.stringify(connection));
+
+  const {server, port} = await createControlServer({repoRoot, port: 0, log: () => {}});
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+
+  const page = await request(port, {path: '/'});
+  const token = page.body.match(/__BRIDGE_TOKEN__="([0-9a-f]{64})"/)[1];
+  const headers = {'x-magpiebridge-token': token};
+
+  const catalogue = JSON.parse((await request(port, {path: '/api/agent/models', headers})).body);
+  assert.equal(catalogue.ok, true);
+  assert.deepEqual(catalogue.models.map((model) => model.id), ['group/opus', 'group/sonnet']);
+  assert.deepEqual(catalogue.connected, ['group/opus']);
+
+  // No active connection: no connected subset to compare against.
+  fs.writeFileSync(p.connections[0], JSON.stringify({...connection, enabled: false}));
+  const idle = JSON.parse((await request(port, {path: '/api/agent/models', headers})).body);
+  assert.equal(idle.connected, null);
+});
+
 test('logs are redacted and diagnostics omit gateway credentials', async (t) => {
   const home = fakeHome(t);
   const previous = process.env.CURSOR_BRIDGE_HOME;

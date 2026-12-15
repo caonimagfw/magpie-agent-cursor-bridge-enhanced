@@ -236,7 +236,10 @@
       <span id="modelNamesState" class="hint model-names-state">展开后编辑</span>
     </summary>
     <div class="model-names-body">
-      <span id="modelNamesHint" class="hint">留空使用 Magpie 原名；取消「菜单」勾选可从 Grok Build 菜单隐藏该模型（当前选中的模型始终保留）；保存后约 2–4 秒写入引擎目录，无需重启引擎。</span>
+      <div class="model-names-hint">
+        <span id="modelNamesHint" class="hint">拖动排序、勾选「菜单」、设置显示名与请求格式；「未连接」模型不会出现在 Grok Build 菜单。</span>
+        <span class="tip" role="button" tabindex="0" aria-label="模型显示名说明" data-tip="名称、菜单勾选、排序与请求格式只影响 Grok Build 的模型菜单和发给 Magpie 的请求协议，不改变模型 ID、路由与计费；显示名留空使用 Magpie 原名。标记「未连接」的模型未在 Magpie 中为 Grok Build 勾选，不会出现在 Grok Build 菜单，需先到 Magpie 的 Agents 页面勾选。拖动行首 ⋮⋮ 会立即保存顺序；行内「保存」只保存该行显示名与请求格式；勾选「菜单」后点「保存全部」应用，保存后约 2–4 秒写入引擎目录。切换请求格式会重新生成模型 ID，保存后请到 Grok Build（Cursor）的模型菜单刷新列表，并在新会话中重新选择模型，否则会出现 Unknown model ID。Grok Build 自带 Settings → Models 的开关是 Cursor 本地状态，独立于本卡片的「菜单」勾选（关闭的模型会被 Cursor 排到列表末尾并隐藏）。当前连接选中的模型作为默认模型，不再强制排在菜单第一位。">?</span>
+      </div>
       <div class="model-search"><input id="modelSearch" type="search" placeholder="搜索模型 ID 或名称" autocomplete="off" spellcheck="false"></div>
       <table id="modelNamesTable" class="model-names-table" hidden>
         <thead>
