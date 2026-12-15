@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.83（Windows 非默认安装目录 Grok Build 版本检测修复）
+
+- **现象**（issue #31，Windows）：Grok Build 安装在非 C 盘或其他自定义目录时，控制台概览的「Grok Build」显示「未检测到」；同一安装的模型与代理功能不受影响。
+- **根因**：`lib/platform.js` 的 `cursorVersionFor()` 在 win32 只探测 `ProgramFiles` / `ProgramFiles(x86)` / `%LOCALAPPDATA%\Programs` 下的 `cursor`、`Cursor`、`Grok Build` 固定目录（macOS 为 `/Applications/Cursor.app`，Linux 为 `/usr/share/cursor`、`/opt/cursor`，均为固定路径），非默认目录读不到 `resources/app/package.json`，版本为 `null`，`cursorCompatibility(null)` 返回 unknown，控制台因此显示「未检测到」并提示确认安装在默认位置。
+- **修复**：概览版本改走 `lib/windows-launch.js` 的 `grokBuildVersionFor()`：先按原固定路径快速探测；Windows 未找到时复用启动入口的安装发现（卸载注册表 `DisplayIcon` / `InstallLocation`、开始菜单快捷方式、桥接启动入口清单 `windows-launch.json` 记录的 `target`），从发现的 `Cursor.exe` / `Grok Build.exe` / `grok-build.exe` 所在目录读取版本。发现扫描会启动 PowerShell，结果（含未找到）缓存 60 秒，控制台轮询不会重复扫描；注册表与已知路径探测补齐 `grok-build.exe` 命名，Windows 启动入口安装发现也可回退到清单记录的安装位置；未检测到版本的兼容提示文案同步更新。
+- **测试**：新增 6 项用例：非默认盘符注册表路径解析、开始菜单快捷方式指向非默认目录、默认路径优先且非 Windows 不扫描、回退发现与缓存 TTL/异常降级、启动入口清单回退读取版本、Windows 真实开始菜单枚举读取非默认版本；全量 383 项（Windows 328 通过、55 项按平台跳过、0 失败）。
+- 版本号升至 0.2.83（未改引擎，`engineAssets` 继续指向 `v0.2.82` 的引擎 0.2.34 资产）。
+
 ## 0.2.82（子代理跨模型继承推理强度，引擎 0.2.34）
 
 - **引擎 0.2.34（修复子代理指定不同模型时没有推理强度）**：父代理 Opus（1M Max Fast）并将 Explore/Task 子代理模型设为 Sonnet（1M Max Fast）时，子代理请求 `group/sonnet` 的 `reasoning_effort` 为空、`fast=0`，Magpie 请求日志没有「推理强度」行。原因是 0.2.33 只在子代理与父代理同模型时继承父参数，跨模型时没有参数来源。

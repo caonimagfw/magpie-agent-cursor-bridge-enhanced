@@ -12,7 +12,7 @@ import {cursorCompatibility, compareVersions} from '../lib/compatibility.js';
 import {cursorNetworkFor} from '../lib/cursor-network.js';
 import {agentStatus, installWrapper, removeWrapper, installShellHook, removeShellHook, installEnvHook, installEntry, removeEntry, agentsWindowStatus, fixAgentsWindowLocalLoop} from '../lib/cursor-agent.js';
 import {grokCliStatus, installGrokConfig, removeGrokConfig} from '../lib/grok-cli.js';
-import {installWindowsLaunchEntry, removeWindowsLaunchEntry} from '../lib/windows-launch.js';
+import {installWindowsLaunchEntry, removeWindowsLaunchEntry, grokBuildVersionFor} from '../lib/windows-launch.js';
 import {orcaStatus, reconcileOrca} from '../lib/orca.js';
 import {version} from '../version.js';
 import {readDatabase, readRecentCalls} from './database.js';
@@ -379,7 +379,7 @@ async function overview(repoRoot, port) {
     serviceSupported: platform.serviceSupported,
     connection: safeConnection(repoRoot),
     cursor: (() => {
-      const version = platform.current.cursorVersion(p.home);
+      const version = grokBuildVersionFor({root: p.root, home: p.home});
       return {version, ...cursorCompatibility(version)};
     })(),
     // Actual Grok Build transport mode and why (new structured logs, the

@@ -16,6 +16,10 @@ import {
   isOurShortcut,
   parseInstalledShortcuts,
   pickGrokBuildTarget,
+  registryGrokBuildPaths,
+  discoverGrokBuildExe,
+  grokBuildVersionFor,
+  GROK_BUILD_VERSION_CACHE_MS,
   installWindowsLaunchEntry,
   removeWindowsLaunchEntry,
   windowsLaunchEntryStatus
@@ -476,4 +480,170 @@ test('the launcher exports the bridge environment to the app it starts', {skip: 
   assert.equal(lines[2], '1');
   assert.equal(lines[3], 'example.com,127.0.0.1,localhost,::1');
   assert.equal(lines[4], 'hello world', 'script arguments are forwarded');
+});
+
+test('registry records resolve install locations and icons on non-default drives', () => {
+  const paths = registryGrokBuildPaths([
+    {displayName: 'Grok Build', displayIcon: '"D:\\Apps\\Grok Build\\Cursor.exe",0', installLocation: 'E:\\Grok'},
+    {displayName: 'Cursor', installLocation: 'F:\\Cursor'}
+  ]);
+  assert.ok(paths.includes('D:\\Apps\\Grok Build\\Cursor.exe'));
+  assert.ok(paths.includes('E:\\Grok\\Cursor.exe'));
+  assert.ok(paths.includes('E:\\Grok\\Grok Build.exe'));
+  assert.ok(paths.includes('E:\\Grok\\grok-build.exe'));
+  assert.ok(paths.includes('F:\\Cursor\\Cursor.exe'));
+});
+
+test('discovery recognises a Start Menu shortcut outside Program Files', () => {
+  const target = 'D:\\Apps\\Grok Build\\Cursor.exe';
+  const discovered = discoverGrokBuildExe({
+    plat: 'win32',
+    home: 'C:\\Users\\probe',
+    environment: {ProgramFiles: 'C:\\Missing Programs', LOCALAPPDATA: 'C:\\Users\\probe\\AppData\\Local'},
+    shortcuts: [{path: 'C:\\Users\\probe\\Start Menu\\Grok Build.lnk', target}],
+    exists: (file) => file === target
+  });
+  assert.equal(discovered.target, target);
+  assert.equal(discovered.source, 'shortcut');
+});
+
+test('version lookup prefers the default install and never scans elsewhere', () => {
+  let scans = 0;
+  const discover = () => { scans += 1; return {target: 'D:\\Apps\\Grok Build\\Cursor.exe'}; };
+  assert.equal(grokBuildVersionFor({
+    plat: 'win32',
+    home: 'C:\\probe-default',
+    direct: () => '3.34.19',
+    discover
+  }), '3.34.19');
+  assert.equal(scans, 0);
+  // Non-Windows platforms never fall back to the Windows-only scan.
+  assert.equal(grokBuildVersionFor({
+    plat: 'darwin',
+    home: '/Users/probe-default',
+    direct: () => null,
+    discover
+  }), null);
+  assert.equal(scans, 0);
+});
+
+test('version lookup falls back to non-default install discovery and caches the scan', () => {
+  const target = 'D:\\Apps\\Grok Build\\Cursor.exe';
+  let scans = 0;
+  const calls = [];
+  const discover = (options) => {
+    scans += 1;
+    calls.push(options);
+    return {target};
+  };
+  const dirs = [];
+  const versionFrom = (directory) => { dirs.push(directory); return '3.34.19'; };
+  const input = {
+    plat: 'win32',
+    root: 'C:\\Users\\probe-1\\AppData\\Roaming\\magpie-cursor-bridge',
+    home: 'C:\\Users\\probe-1',
+    environment: {
+      APPDATA: 'C:\\Users\\probe-1\\AppData\\Roaming',
+      LOCALAPPDATA: 'C:\\Users\\probe-1\\AppData\\Local'
+    },
+    direct: () => null,
+    discover,
+    versionFrom,
+    now: 1000
+  };
+  assert.equal(grokBuildVersionFor(input), '3.34.19');
+  assert.deepEqual(dirs, ['D:\\Apps\\Grok Build']);
+  assert.equal(calls[0].root, input.root);
+  // The overview is polled every few seconds: reuse the scan within the TTL.
+  assert.equal(grokBuildVersionFor({...input, now: 1000 + GROK_BUILD_VERSION_CACHE_MS - 1}), '3.34.19');
+  assert.equal(scans, 1);
+  assert.equal(grokBuildVersionFor({...input, now: 1000 + GROK_BUILD_VERSION_CACHE_MS}), '3.34.19');
+  assert.equal(scans, 2);
+  // Probe failures must report "not detected" instead of breaking the console.
+  assert.equal(grokBuildVersionFor({
+    ...input,
+    home: 'C:\\Users\\probe-2',
+    discover: () => { throw new Error('PowerShell blocked'); }
+  }), null);
+  assert.equal(grokBuildVersionFor({
+    ...input,
+    home: 'C:\\Users\\probe-3',
+    discover: () => ({target: null}),
+    versionFrom
+  }), null);
+  // Explicit shortcut lists bypass the production cache.
+  assert.equal(grokBuildVersionFor({
+    ...input,
+    home: 'C:\\Users\\probe-4',
+    shortcuts: [],
+    cache: false,
+    discover
+  }), '3.34.19');
+  assert.equal(scans, 3);
+});
+
+test('Windows version lookup reads a non-default install recorded in the launch manifest', {skip: !IS_WIN, timeout: 60000}, (t) => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'cursor-bridge-nondefault-'));
+  t.after(() => fs.rmSync(base, {recursive: true, force: true, maxRetries: 10, retryDelay: 100}));
+  const home = path.join(base, 'home');
+  const root = path.join(base, 'bridge');
+  const environment = {
+    APPDATA: path.join(home, 'AppData', 'Roaming'),
+    LOCALAPPDATA: path.join(home, 'AppData', 'Local'),
+    ProgramData: path.join(base, 'ProgramData'),
+    ProgramFiles: path.join(base, 'Program Files'),
+    'ProgramFiles(x86)': path.join(base, 'Program Files (x86)')
+  };
+  const install = path.join(base, 'Games', 'Grok Build');
+  const exe = path.join(install, 'Cursor.exe');
+  fs.mkdirSync(path.join(install, 'resources', 'app'), {recursive: true});
+  fs.writeFileSync(exe, 'fake');
+  fs.writeFileSync(path.join(install, 'resources', 'app', 'package.json'), JSON.stringify({version: '3.34.19'}));
+  fs.mkdirSync(root, {recursive: true});
+  fs.writeFileSync(path.join(root, 'windows-launch.json'), JSON.stringify({target: exe}));
+
+  // shortcuts: [] skips the real Start Menu / registry scan so the test
+  // exercises only the manifest fallback with temporary paths.
+  const discovered = discoverGrokBuildExe({root, home, environment, plat: 'win32', shortcuts: []});
+  assert.equal(discovered.target, exe);
+  assert.equal(grokBuildVersionFor({
+    root,
+    home,
+    environment,
+    plat: 'win32',
+    shortcuts: [],
+    cache: false
+  }), '3.34.19');
+});
+
+test('Windows version lookup finds a non-default shortcut through real Start Menu enumeration', {skip: !IS_WIN, timeout: 120000}, (t) => {
+  const {base, home, root} = workspace(t);
+  const install = path.join(base, 'CustomDrive', 'Grok Build');
+  const exe = path.join(install, 'Cursor.exe');
+  fs.mkdirSync(path.join(install, 'resources', 'app'), {recursive: true});
+  fs.writeFileSync(exe, 'fake');
+  fs.writeFileSync(path.join(install, 'resources', 'app', 'package.json'), JSON.stringify({version: '3.34.21'}));
+  const environment = {
+    APPDATA: path.join(home, 'AppData', 'Roaming'),
+    LOCALAPPDATA: path.join(home, 'AppData', 'Local'),
+    ProgramData: path.join(base, 'ProgramData'),
+    ProgramFiles: path.join(base, 'Program Files'),
+    'ProgramFiles(x86)': path.join(base, 'Program Files (x86)'),
+    SystemRoot: process.env.SystemRoot,
+    windir: process.env.windir,
+    SystemDrive: process.env.SystemDrive,
+    USERPROFILE: home,
+    TEMP: process.env.TEMP,
+    TMP: process.env.TMP,
+    PATH: process.env.PATH
+  };
+  const programs = win.join(environment.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs');
+  createShortcutFile(win.join(programs, 'Grok Build.lnk'), {target: exe, cwd: install, icon: ',0'});
+  assert.equal(grokBuildVersionFor({
+    root,
+    home,
+    environment,
+    plat: 'win32',
+    cache: false
+  }), '3.34.21');
 });
