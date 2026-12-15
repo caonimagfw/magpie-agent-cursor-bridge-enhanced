@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.82（子代理跨模型继承推理强度，引擎 0.2.34）
+
+- **引擎 0.2.34（修复子代理指定不同模型时没有推理强度）**：父代理 Opus（1M Max Fast）并将 Explore/Task 子代理模型设为 Sonnet（1M Max Fast）时，子代理请求 `group/sonnet` 的 `reasoning_effort` 为空、`fast=0`，Magpie 请求日志没有「推理强度」行。原因是 0.2.33 只在子代理与父代理同模型时继承父参数，跨模型时没有参数来源。
+- **修复（引擎）**：父请求的 `subagent_model_overrides`（Cursor Task Models 设置，例如 `explore → Sonnet × 1M × max × fast`）随请求模型快照一起保存；子代理请求编译时按自身模型 id 匹配当前请求 / 父请求的 override，应用其 effort、fast 与上下文档位（`inherited="subagent_model"` / `"parent_subagent_model"`），无匹配时再回退到同模型父继承（`"parent"`）。`resolved run model` 日志新增 `overrides` 字段，便于核对 Task Models 设置是否随请求下发。
+- **真机回归**（Grok Build 3.34 Multitask 会话，父 Opus 1M Max Fast，Explore Subagent Model = Sonnet 1M Max Fast）：两个并行子代理请求均为 `group/sonnet`、`reasoning_effort=max`、`fast=1`、`context=1m`；各自执行 Shell（`sonnet-a-ok` / `sonnet-b-ok`）→ 完成 → Task 结果回父会话 → 父代理汇总成功；Magpie routing 日志全部 `effort=max`。
+- **验证**：引擎单元/集成测试与严格 clippy 全部通过（新增跨模型 override、override 无 effort 忽略、同模型父继承回退用例）；五平台引擎（darwin-arm64 / darwin-x64 / win32-x64 / linux-x64 / linux-arm64）从 `engine-0.2.34` 构建；插件测试 377 项（354 通过，23 项 Windows 用例跳过）。
+- **引擎**：升级至 0.2.34，`engineAssets` 指向 `v0.2.82`。
+- 版本号升至 0.2.82。
+
 ## 0.2.81（控制台请求协议读取防老化）
 
 - **修复（控制台请求协议偶发误报 HTTP/1.1）**：`daemon.log` 长时间运行后增长到超过尾部读取窗口，`daemonNetworkFor` 因尾部 256KB 内找不到 `started with [` 而回退到 64KB 头部，命中了历史切换时留下的 `http1.1` 启动记录；`cursorNetworkFor` 在 daemon 与结构化日志冲突时优先 daemon，控制台因此显示「HTTP/1.1 · 客户端设置」，而 Grok Build 设置仍为 HTTP/2、请求也正常（引擎日志持续 `routing HTTP/2 Cursor Run`）。本机实测：`daemon.log` 头部两条旧启动记录均为 `http1.1`，最新 HTTP/2 启动记录随日志增长滑出 256KB 窗口后即可复现。
