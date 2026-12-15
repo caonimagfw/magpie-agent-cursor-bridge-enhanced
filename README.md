@@ -2,11 +2,11 @@
 
 **无需 Grok Build（Cursor）订阅也能用**：本插件把 **Magpie** 中配置的模型与路由组接入 Grok Build 的模型菜单，默认隐藏 Grok Build Auto 入口，保留 Grok Build 原有登录与 Tab 补全；也可开启「显示 Grok Build 官方模型」，让官方模型与 Magpie 模型同时可选。
 
-- **当前版本**：`0.2.80`（本地增强版）
+- **当前版本**：`0.2.81`（本地增强版）
 - **适配范围**：Grok Build（Cursor）3.28.x ～ 3.34.19（已实测；3.34.19 已验证）；控制台会读取本机实际版本，超出范围时标记「未验证」并建议先运行自检
 - **平台支持**：macOS（Apple Silicon 与 Intel x64，LaunchAgent 守护；Intel 引擎从对应 Release 资产按平台下载）、Windows x64（登录自启动用启动文件夹 VBS，被安全软件拦截时自动回退到 `HKCU` Run 注册表项；控制台的「启动 / 重启」经按需计划任务拉起后台，Magpie 更换插件宿主不会影响桥接；0.2.51 起 Agents Window 通过接管开始菜单启动入口注入代理，控制台支持 Windows 运行态诊断；引擎从 win32-x64 Release 资产按平台下载，无需管理员权限即可常驻；首次信任证书需一次管理员确认）与 Linux x64/arm64（systemd 用户单元守护，引擎从 linux-<arch> Release 资产按平台下载；证书写入 Grok Build `argv.json` 与用户 NSS 库，无需 root；无 systemd 用户实例时回退为分离进程）
 - **与上游的关系**：基于 [nodlles/magpie-agent-cursor-bridge](https://github.com/nodlles/magpie-agent-cursor-bridge) `v0.2.2` 与本机 fork 增补；底层引擎直接使用 [kingchen95272025/cursor-byok-enhanced](https://github.com/kingchen95272025/cursor-byok-enhanced)（其本身基于 [leookun/cursor-byok v1.0.1](https://github.com/leookun/cursor-byok/tree/v1.0.1) 归档版的独立分支），构建时固定克隆其对应引擎标签（当前 `engine-0.2.33`），不再对上游打补丁；Linux 适配参考 [Ice0828/magpie-agent-cursor-bridge-linux](https://github.com/Ice0828/magpie-agent-cursor-bridge-linux)
-- **本仓库定位**：公开增强版，GitHub topic 已标记 `magpie-plugin`；可从 Magpie 插件页安装 `github:kingchen95272025/magpie-agent-cursor-bridge-enhanced#v0.2.80`，也支持本机源码安装
+- **本仓库定位**：公开增强版，GitHub topic 已标记 `magpie-plugin`；可从 Magpie 插件页安装 `github:kingchen95272025/magpie-agent-cursor-bridge-enhanced#v0.2.81`，也支持本机源码安装
 - **变更记录**：[CHANGELOG.md](CHANGELOG.md)
 
 ---
@@ -56,6 +56,7 @@ Grok Build 的 Agent / Composer 默认只认自家订阅与官方后端。通过
 | 控制台「请求协议」诊断（新旧日志来源；显示实际协议与原因） | ✅ 0.2.77 |
 | 请求协议选择：自动 / HTTP/1.1 / HTTP/1.0 / HTTP/2（兼容新旧客户端） | ✅ 0.2.77（引擎 0.2.31） |
 | 协议切换双向动态自适应：控制台与 Grok Build 内切换均无需重启 | ✅ 0.2.78 |
+| 控制台请求协议日志读取防老化（尾部反向扫描，不再回退头部旧记录） | ✅ 0.2.81 |
 | 模型显示名短名化（`Opus` 而非三段长名） | ✅ 0.2.4 |
 | 控制台模型顺序同步 Grok Build 菜单（选中模型改为显式默认，不再强制置顶） | ✅ 0.2.79（引擎 0.2.32） |
 | 控制台模型表按 `modelOrder` 渲染并标注未连接模型 | ✅ 0.2.79 |

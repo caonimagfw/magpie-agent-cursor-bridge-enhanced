@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {cursorLogsDirFor, cursorNetworkLogFor, cursorNetworkFor, parseCursorNetworkLog} from '../lib/cursor-network.js';
+import {cursorLogsDirFor, cursorNetworkLogFor, cursorNetworkFor, parseCursorNetworkLog, latestDaemonCompatibility} from '../lib/cursor-network.js';
 
 const LINE = '2026-11-29 09:27:10.916 [info] [AiConnectTransportHandler] transports rebuilt (init): none -> http1_sse, http1 reason server_force_all';
 
@@ -166,6 +166,9 @@ test('discovery reconciles daemon and structured logs, then falls back to the le
   }
 });
 
+const PADDING_LINE = '2026-12-15T00:00:00.000Z INFO keep-alive padding line\n';
+const padding = (lines) => PADDING_LINE.repeat(lines);
+
 test('structured log discovery reads transport records beyond the tail window', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cursor-network-head-'));
   try {
@@ -179,5 +182,83 @@ test('structured log discovery reads transport records beyond the tail window', 
     assert.equal(state.reason, 'client_disabled');
   } finally {
     fs.rmSync(home, {recursive: true, force: true});
+  }
+});
+
+test('daemon log lookup stitches a launch line split across the scan chunk boundary', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cursor-network-daemon-boundary-'));
+  try {
+    const daemonDir = path.join(home, '.grok', 'agent-host-daemon');
+    fs.mkdirSync(daemonDir, { recursive: true });
+    const daemon = path.join(daemonDir, 'daemon.log');
+    const oldLaunch = `agent-host-daemon: process title "grok-agents", started with ${JSON.stringify(['--detached', '--http-compatibility', 'http1.1'])}`;
+    const newLaunch = `agent-host-daemon: process title "grok-agents", started with ${JSON.stringify(['--detached', '--listen', 'unix:///tmp/daemon.sock'])}`;
+    // The last 256KB chunk starts 10 bytes before the end of `newLaunch`, so
+    // the startup line is split across the first chunk boundary.
+    const suffixLength = 256 * 1024 - 1 - 10;
+    fs.writeFileSync(daemon, [
+      oldLaunch,
+      padding(2000),
+      newLaunch,
+      'y'.repeat(suffixLength)
+    ].join('\n'));
+    const state = cursorNetworkFor(home, process.platform, {});
+    assert.equal(state.source, 'daemon-log');
+    assert.equal(state.protocol, 'http2');
+    assert.equal(state.label, 'HTTP/2');
+    assert.equal(latestDaemonCompatibility(daemon), 'http2');
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('structured log discovery returns the newest record even when it slid past the tail window', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cursor-network-stale-head-'));
+  try {
+    const logs = cursorLogsDirFor(home, process.platform, {});
+    const dir = path.join(logs, '20261215T000000', 'window1', 'exthost', 'anysphere.cursor-always-local');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'Cursor Structured Logs.log');
+    // The old HTTP/1.1 record sits in the head, the current HTTP/2 record is
+    // pushed past the 64KB head by padding and past the 256KB tail by more
+    // padding after it. The head must never be mistaken for the current one.
+    fs.writeFileSync(file, [
+      STRUCTURED_LINE('http1_sse', 'client_disabled'),
+      padding(2000),
+      STRUCTURED_LINE('http2', 'none', 'protocol_settings'),
+      padding(8000)
+    ].join('\n'));
+    const state = cursorNetworkFor(home, process.platform, {});
+    assert.equal(state.source, 'cursor-structured-log');
+    assert.equal(state.protocol, 'http2');
+    assert.equal(state.label, 'HTTP/2');
+    assert.equal(state.trigger, 'protocol_settings');
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('daemon log lookup uses the newest launch after it slides out of the tail window', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cursor-network-daemon-stale-head-'));
+  try {
+    const daemonDir = path.join(home, '.grok', 'agent-host-daemon');
+    fs.mkdirSync(daemonDir, { recursive: true });
+    const daemon = path.join(daemonDir, 'daemon.log');
+    const oldLaunch = `agent-host-daemon: process title "grok-agents", started with ${JSON.stringify(['--detached', '--http-compatibility', 'http1.1'])}`;
+    const newLaunch = `agent-host-daemon: process title "grok-agents", started with ${JSON.stringify(['--detached', '--listen', 'unix:///tmp/daemon.sock'])}`;
+    fs.writeFileSync(daemon, [
+      oldLaunch,
+      padding(2000),
+      newLaunch,
+      padding(8000)
+    ].join('\n'));
+    const state = cursorNetworkFor(home, process.platform, {});
+    assert.equal(state.source, 'daemon-log');
+    assert.equal(state.protocol, 'http2');
+    assert.equal(state.label, 'HTTP/2');
+    assert.equal(state.compatibility, 'http2');
+    assert.equal(latestDaemonCompatibility(daemon), 'http2');
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
   }
 });

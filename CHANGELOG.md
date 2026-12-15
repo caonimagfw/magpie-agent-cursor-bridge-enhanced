@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.81（控制台请求协议读取防老化）
+
+- **修复（控制台请求协议偶发误报 HTTP/1.1）**：`daemon.log` 长时间运行后增长到超过尾部读取窗口，`daemonNetworkFor` 因尾部 256KB 内找不到 `started with [` 而回退到 64KB 头部，命中了历史切换时留下的 `http1.1` 启动记录；`cursorNetworkFor` 在 daemon 与结构化日志冲突时优先 daemon，控制台因此显示「HTTP/1.1 · 客户端设置」，而 Grok Build 设置仍为 HTTP/2、请求也正常（引擎日志持续 `routing HTTP/2 Cursor Run`）。本机实测：`daemon.log` 头部两条旧启动记录均为 `http1.1`，最新 HTTP/2 启动记录随日志增长滑出 256KB 窗口后即可复现。
+- **修复（读取逻辑统一）**：`lib/cursor-network.js` 新增 `findLastLine()`，从文件末尾按 256KB 分块反向扫描、跨块拼接残行，命中第一条（最新）记录即停；扫描上限 4MB，窗口内找不到返回 `null`，不再回退到文件头部旧记录。`structuredNetworkFor`（结构化日志 `Transports rebuilt`）、`daemonNetworkFor`（daemon 启动行）、legacy 网络日志三处读取统一使用该函数；`observed transportMode` 仅取最新尾部窗口作辅助提示。`lib/cursor-agent.js` 的 `daemonLogCompatibility()` 改用导出的 `latestDaemonCompatibility()`，控制台显示与 `reconcileDaemonProtocol()` 协议重载判定同源，避免日志增长后两边读到不同旧记录。
+- **验证**：新增 3 个协议检测回归用例（结构化日志最新记录滑出 tail、daemon 最新启动行滑出 tail、启动行跨 256KB 块边界）与 1 个 reconcile 用例；插件测试 377 项（354 通过，23 项 Windows 用例跳过）。用本机真实日志副本追加 600KB 模拟增长：修复前输出「HTTP/1.1 · 客户端设置」（与截图一致），修复后输出「HTTP/2」。
+- 版本号升至 0.2.81（未改引擎，`engineAssets` 继续指向 `v0.2.80` 的引擎 0.2.33 资产）。
+
 ## 0.2.80（Task 子代理继承父代理推理强度与 Fast，引擎 0.2.33）
 
 - **引擎 0.2.33（修复子代理没有推理强度）**：Grok Build 的 Task / Multitask 子代理请求此前 `reasoning_effort` 为空、`fast=0`，父代理则是 `max` / `fast=1`。原因是 Cursor 客户端解析 Task `model` 参数后只把裸父模型 id 传给子代理 run，`requested_model` 不带父代理选中的 `context` / `reasoning` / `fast`；桥接 Anthropic 模型配置显式 `anthropic_thinking_effort: none`，不补默认思考档位，发往上游的 `/v1/messages` 没有 `output_config.effort`，Magpie 请求日志也就没有「推理强度」行。

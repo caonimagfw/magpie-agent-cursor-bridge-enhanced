@@ -871,6 +871,36 @@ test('daemon protocol reconciliation reads daemon.log startup flags', (t) => {
   assert.equal(matched.restarted, false);
 });
 
+test('daemon protocol reconciliation reads the newest startup flags beyond the tail window', (t) => {
+  const {base} = workspace(t);
+  const settingsFile = path.join(base, 'settings.json');
+  fs.writeFileSync(settingsFile, JSON.stringify({'cursor.general.disableHttp2': false, 'cursor.general.disableHttp1SSE': false}));
+  const log = path.join(base, '.grok', 'agent-host-daemon', 'daemon.log');
+  fs.mkdirSync(path.dirname(log), {recursive: true});
+  const padding = (lines) => '2026-12-15T00:00:00.000Z INFO keep-alive padding line\n'.repeat(lines);
+  fs.writeFileSync(log, [
+    `agent-host-daemon: started with ${JSON.stringify(['--http-compatibility', 'http1.1'])}`,
+    padding(2000),
+    'agent-host-daemon: started with ["--detached"]',
+    padding(8000)
+  ].join('\n'));
+  const killed = [];
+  const result = reconcileDaemonProtocol({
+    home: base,
+    plat: 'darwin',
+    environment: {},
+    settingsFile,
+    probes: {pids: () => [99]},
+    kill: (pid) => killed.push(pid),
+    now: () => 1000,
+    graceMs: 0
+  });
+  assert.equal(result.expected, 'http2');
+  assert.equal(result.current, 'http2', 'the newest launch wins even past the tail window');
+  assert.equal(result.restarted, false);
+  assert.deepEqual(killed, []);
+});
+
 test('daemon protocol reconciliation falls back to the Windows command line', (t) => {
   const {base} = workspace(t);
   const settingsFile = path.join(base, 'settings.json');
