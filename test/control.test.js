@@ -268,6 +268,7 @@ test('console reveals which catalogue models the agent is connected to', async (
     enabled: true, gateway: `http://127.0.0.1:${gateway.address().port}/v1`, key: 'secret',
     model: 'group/opus', models: [{id: 'group/opus'}]
   };
+  fs.mkdirSync(path.dirname(p.connections[0]), {recursive: true});
   fs.writeFileSync(p.connections[0], JSON.stringify(connection));
 
   const {server, port} = await createControlServer({repoRoot, port: 0, log: () => {}});
