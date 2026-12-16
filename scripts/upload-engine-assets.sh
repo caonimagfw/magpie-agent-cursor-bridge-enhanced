@@ -18,9 +18,11 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/engine-assets.XXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
 # Build the upload plan locally first: this verifies that every asset named by
 # integrity.json exists and matches its pinned SHA-256 before any network call.
-python3 - "$bridge_package" "$tag" <<'PY' > "$work/plan.tsv"
-import hashlib,json,pathlib,sys
-package=pathlib.Path(sys.argv[1]);tag=sys.argv[2]
+# An asset name ending in .gz is uploaded gzip-compressed; the pinned digest
+# still covers the plain executable inside the archive.
+python3 - "$bridge_package" "$tag" "$work" <<'PY' > "$work/plan.tsv"
+import gzip,hashlib,json,pathlib,sys
+package=pathlib.Path(sys.argv[1]);tag=sys.argv[2];work=pathlib.Path(sys.argv[3])
 integrity=json.loads((package/'integrity.json').read_text())
 paths={
     'darwin-arm64':'bin/cursor-magpie-bridge',
@@ -30,6 +32,8 @@ paths={
     'win32-x64':'bin/win32-x64/cursor-magpie-bridge.exe',
 }
 files=integrity.get('engineAssets',{}).get('files',{})
+upload_root=work/'upload'
+upload_root.mkdir(exist_ok=True)
 for key,entry in files.items():
     if entry.get('release')!=tag:
         continue
@@ -38,10 +42,16 @@ for key,entry in files.items():
     expected=integrity.get('platforms',{}).get(key) or (integrity.get('engine') if key=='darwin-arm64' else None)
     if not local or not local.is_file():
         raise SystemExit(f'{key}: 缺少本地引擎 {local}')
-    actual=hashlib.sha256(local.read_bytes()).hexdigest()
+    data=local.read_bytes()
+    actual=hashlib.sha256(data).hexdigest()
     if not expected or actual!=expected:
         raise SystemExit(f'{key}: {local} 的 SHA-256 与 integrity.json 不一致')
-    print('\t'.join([key,name,str(local)]))
+    upload=local
+    if name.endswith('.gz'):
+        upload=upload_root/name
+        upload.write_bytes(gzip.compress(data,compresslevel=9,mtime=0))
+    sizes=f'{len(data)/1e6:.1f}MB -> {upload.stat().st_size/1e6:.1f}MB'
+    print('\t'.join([key,name,str(upload),sizes]))
 PY
 if [ ! -s "$work/plan.tsv" ]; then
   echo "$tag 没有需要上传的引擎资产（integrity.json 指向了其他 Release）。"
@@ -49,7 +59,7 @@ if [ ! -s "$work/plan.tsv" ]; then
 fi
 if [ "${DRY_RUN:-}" = "1" ]; then
   echo "DRY RUN：将上传以下资产到 $tag"
-  cut -f1-3 "$work/plan.tsv"
+  cut -f1,2,4 "$work/plan.tsv"
   exit 0
 fi
 token="${GITHUB_TOKEN_kingchen95272025:-${GITHUB_TOKEN:-}}"
@@ -84,7 +94,7 @@ else
   }
 fi
 curl_json "$api/releases/$release_id/assets?per_page=100" > "$work/assets.json"
-while IFS=$'\t' read -r key name local; do
+while IFS=$'\t' read -r key name upload _sizes; do
   existing_id="$(python3 - "$work/assets.json" "$name" <<'PY'
 import json,sys
 assets=json.load(open(sys.argv[1]))
@@ -101,7 +111,7 @@ PY
     -H "Authorization: Bearer $token" \
     -H 'Accept: application/vnd.github+json' \
     -H 'Content-Type: application/octet-stream' \
-    --data-binary @"$local" \
+    --data-binary @"$upload" \
     "https://uploads.github.com/repos/$repo/releases/$release_id/assets?name=$name" >/dev/null
   echo "完成 $name"
 done < "$work/plan.tsv"

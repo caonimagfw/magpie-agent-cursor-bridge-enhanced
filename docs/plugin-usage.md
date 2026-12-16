@@ -1,6 +1,6 @@
 # Grok Build（Cursor）· Magpie Bridge 插件使用教程
 
-> 适用版本：`0.2.84`。本文控制台截图来自真实实例；本地路径、PID、模型名与部分列表已脱敏或替换为示例数据。
+> 适用版本：`0.2.85`。本文控制台截图来自真实实例；本地路径、PID、模型名与部分列表已脱敏或替换为示例数据。
 
 ---
 
@@ -197,7 +197,7 @@ Bridge 会把 `group/<id>` 当作一个普通模型同步到 Grok Build 菜单�
 在 **Magpie → Plugins** 添加快捷安装地址（固定版本）：
 
 ```text
-github:<owner>/magpie-agent-cursor-bridge-enhanced#v0.2.84
+github:<owner>/magpie-agent-cursor-bridge-enhanced#v0.2.85
 ```
 
 完整地址见 README 顶部的安装地址，把末尾 tag 换成目标版本即可。
@@ -217,7 +217,7 @@ cd <项目目录>
 bash setup.command
 ```
 
-初始化会完成：版本与 SHA-256 校验、按当前平台下载原生引擎（首次约 50–80 MB，来自 GitHub Release 资产）、生成本机 CA 并信任、stage 运行目录、注册 Magpie 插件、启动后台服务。离线安装可把对应资产放到 `CURSOR_BRIDGE_ENGINE_ASSET_DIR` 指定目录后重跑 setup。之后在 **Magpie → Agents** 选择 **Grok Build（Cursor）· Magpie Bridge** 和一个模型，重启 Grok Build 即可。
+初始化会完成：版本与 SHA-256 校验、按当前平台下载原生引擎（首次约 11.6–14.6 MB 的 gzip 压缩资产，解压后约 33.7–44.0 MB，来自 GitHub Release 资产）、生成本机 CA 并信任、stage 运行目录、注册 Magpie 插件、启动后台服务。离线安装可把对应资产放到 `CURSOR_BRIDGE_ENGINE_ASSET_DIR` 指定目录后重跑 setup。之后在 **Magpie → Agents** 选择 **Grok Build（Cursor）· Magpie Bridge** 和一个模型，重启 Grok Build 即可。
 
 > 未配置供应商模型或未选择模型时，原生引擎仍会启动并挂好代理，控制台显示「等待模型」；之后在 Magpie 配置并连接模型即可自动同步，不是故障。
 

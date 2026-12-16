@@ -14,8 +14,8 @@ if ! command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
   exit 1
 fi
 rustup target list --installed | grep -qx x86_64-pc-windows-gnu || rustup target add x86_64-pc-windows-gnu
-git clone --branch engine-0.2.35 --depth 1 https://github.com/kingchen95272025/cursor-byok-enhanced.git "$bridge_build/source"
-[ "$(git -C "$bridge_build/source" rev-parse HEAD)" = d0581fad4725a5c6895f60d9d8ab6024457bdd07 ]
+git clone --branch engine-0.2.36 --depth 1 https://github.com/kingchen95272025/cursor-byok-enhanced.git "$bridge_build/source"
+[ "$(git -C "$bridge_build/source" rev-parse HEAD)" = dda2cd8ac675e4f9861f6e9a17846b83abd5211b ]
 CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc \
 AR_x86_64_pc_windows_gnu=x86_64-w64-mingw32-ar \
 CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
@@ -45,7 +45,7 @@ assets=data.setdefault('engineAssets',{})
 assets.setdefault('baseUrl','https://github.com/kingchen95272025/magpie-agent-cursor-bridge-enhanced/releases/download')
 assets.setdefault('files',{})['win32-x64']={
     'release': f"v{data['version']}",
-    'name': f"cursor-magpie-bridge-{engine_version}-win32-x64.exe",
+    'name': f"cursor-magpie-bridge-{engine_version}-win32-x64.exe.gz",
 }
 (p/'integrity.json').write_text(json.dumps(data,indent=2)+'\n')
 PY

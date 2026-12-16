@@ -6,8 +6,9 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
+import zlib from 'node:zlib';
 import {paths,payload,verifyPackage,verifyPackageFiles,verifyEngine,initializeCertificate,stage,pruneReleases,activate,plistText,systemdUnitText,windowsLauncherScript,installWindowsAutostart,removeWindowsAutostart,windowsRunCommand,windowsAutostartRegistered,windowsAutostartLeft,writeCursorAuthority,cursorAuthority,trustLinuxNss,writeLinuxTrustMarker,nssNickname,bootstrap,stopJob,acquireInstallerLock,releaseInstallerLock,installerLockOwner,windowsSuperviseTaskName,windowsSuperviseTaskXml,windowsTaskLauncherScript,windowsTaskLauncherFile,registerWindowsTask,deleteWindowsTask,windowsScriptBuffer,activationRollbackFor,restoreWindowsActivation,restoreLinuxUnit,systemdUnitEnabled,windowsActivationSnapshot,repositorySlug,pluginRegistration} from '../lib/install.js';
-import {ensureEngine,pruneEngineCache,engineAssetName,engineAssetUrl,engineCachePath} from '../lib/engine-assets.js';
+import {ensureEngine,pruneEngineCache,engineAssetName,engineAssetCompression,engineBinaryName,engineAssetUrl,engineCachePath} from '../lib/engine-assets.js';
 import platformModule from '../lib/platform.js';
 import {version} from '../version.js';
 const source=fileURLToPath(new URL('..',import.meta.url));
@@ -76,13 +77,14 @@ test('fresh machines generate distinct CAs without a BYOK install, database or t
 test('package metadata pins the engine version and asset plan',()=>{
  const integrity=JSON.parse(fs.readFileSync(path.join(source,'integrity.json'),'utf8'));
  assert.equal(integrity.version,version);
- assert.equal(integrity.engineVersion,'0.2.35');
+ assert.equal(integrity.engineVersion,'0.2.36');
  // Every platform was rebuilt for this release, so no per-platform pin remains.
  assert.equal(integrity.platformEngineVersions,undefined);
  for(const key of ['darwin-arm64','darwin-x64','win32-x64','linux-x64','linux-arm64']) {
   assert.ok(integrity.platforms[key],key);
   assert.ok(integrity.engineAssets.files[key].release,key);
   assert.ok(integrity.engineAssets.files[key].name.startsWith(`cursor-magpie-bridge-${integrity.engineVersion}-${key}`),key);
+  assert.ok(integrity.engineAssets.files[key].name.endsWith('.gz'),`${key} ships a gzip-compressed asset`);
  }
 });
 test('verifyPackage validates a downloaded engine against integrity.json',t=>{
@@ -639,6 +641,76 @@ test('engine asset names and URLs follow engineVersion and per-platform release 
  const pinned={...integrity,engineAssets:{...integrity.engineAssets,files:{'linux-x64':{release:'v1.0.0',name:'custom-linux'}}}};
  assert.equal(engineAssetUrl(pinned,'linux-x64'),'https://example.test/releases/download/v1.0.0/custom-linux');
  assert.equal(engineAssetUrl({version:'1.2.3'},'linux-x64'),null);
+ // The .gz suffix marks a gzip-compressed release asset; the plain binary name
+ // drops it for the cache and offline directories.
+ const packed={...integrity,engineAssets:{...integrity.engineAssets,files:{'win32-x64':{release:'v1.2.3',name:'cursor-magpie-bridge-0.2.24-win32-x64.exe.gz'}}}};
+ assert.equal(engineAssetCompression(packed,'win32-x64'),'gzip');
+ assert.equal(engineBinaryName(packed,'win32-x64'),'cursor-magpie-bridge-0.2.24-win32-x64.exe');
+ assert.equal(engineAssetCompression(integrity,'win32-x64'),'');
+ assert.equal(engineBinaryName(integrity,'win32-x64'),'cursor-magpie-bridge-0.2.24-win32-x64.exe');
+});
+test('ensureEngine unpacks a gzip asset and caches the plain binary',async t=>{
+ const p=fakePaths(t);const fixture=packageFixture(t);
+ const key=platformModule.integrityKeyFor();
+ const suffix=key.startsWith('win32-')?'.exe':'';
+ const plain=`cursor-magpie-bridge-${fakeVersion}-${key}${suffix}`;
+ const integrity={...fixture.integrity,engineAssets:{...fixture.integrity.engineAssets,files:{[key]:{release:`v${version}`,name:`${plain}.gz`}}}};
+ const archive=zlib.gzipSync(fs.readFileSync(fixture.engine));
+ fs.rmSync(fixture.engine);
+ const url=engineAssetUrl(integrity,key,{});
+ let downloads=0;
+ const download=async(seen,target)=>{downloads+=1;assert.equal(seen,url);fs.writeFileSync(target,archive);};
+ const result=await ensureEngine({source:fixture.dir,p,integrity,download,environment:{}});
+ assert.equal(result.origin,'download');
+ assert.equal(result.path,path.join(p.target,'engine-cache',key,plain));
+ assert.equal(hash(result.path),fixture.digest);
+ assert.deepEqual(fs.readdirSync(path.dirname(result.path)),[plain],'no archive or temp files remain');
+ const second=await ensureEngine({source:fixture.dir,p,integrity,download,environment:{}});
+ assert.equal(second.origin,'cache');
+ assert.equal(downloads,1);
+});
+test('ensureEngine accepts a plain offline binary for a gzip asset name',async t=>{
+ const p=fakePaths(t);const fixture=packageFixture(t);
+ const key=platformModule.integrityKeyFor();
+ const suffix=key.startsWith('win32-')?'.exe':'';
+ const plain=`cursor-magpie-bridge-${fakeVersion}-${key}${suffix}`;
+ const integrity={...fixture.integrity,engineAssets:{...fixture.integrity.engineAssets,files:{[key]:{release:`v${version}`,name:`${plain}.gz`}}}};
+ const directory=temp(t);
+ fs.cpSync(fixture.engine,path.join(directory,plain));
+ fs.writeFileSync(fixture.engine,'stale-engine');
+ const result=await ensureEngine({source:fixture.dir,p,integrity,environment:{CURSOR_BRIDGE_ENGINE_ASSET_DIR:directory}});
+ assert.equal(result.origin,'local');
+ assert.equal(result.path,path.join(directory,plain));
+ assert.equal(hash(result.path),fixture.digest);
+});
+test('ensureEngine rejects a broken gzip asset without leaking temp files',async t=>{
+ const p=fakePaths(t);const fixture=packageFixture(t);
+ const key=platformModule.integrityKeyFor();
+ const suffix=key.startsWith('win32-')?'.exe':'';
+ const plain=`cursor-magpie-bridge-${fakeVersion}-${key}${suffix}`;
+ const integrity={...fixture.integrity,engineAssets:{...fixture.integrity.engineAssets,files:{[key]:{release:`v${version}`,name:`${plain}.gz`}}}};
+ fs.rmSync(fixture.engine);
+ await assert.rejects(
+  ensureEngine({source:fixture.dir,p,integrity,download:async(seen,target)=>fs.writeFileSync(target,'not-a-gzip-archive'),environment:{}}),
+  /原生引擎下载失败/
+ );
+ const cacheDir=path.dirname(engineCachePath(p,integrity,key));
+ assert.deepEqual(fs.existsSync(cacheDir)?fs.readdirSync(cacheDir):[],[]);
+});
+test('ensureEngine rejects a gzip asset whose unpacked binary does not match',async t=>{
+ const p=fakePaths(t);const fixture=packageFixture(t);
+ const key=platformModule.integrityKeyFor();
+ const suffix=key.startsWith('win32-')?'.exe':'';
+ const plain=`cursor-magpie-bridge-${fakeVersion}-${key}${suffix}`;
+ const integrity={...fixture.integrity,engineAssets:{...fixture.integrity.engineAssets,files:{[key]:{release:`v${version}`,name:`${plain}.gz`}}}};
+ fs.rmSync(fixture.engine);
+ const archive=zlib.gzipSync(Buffer.from('wrong-engine'));
+ await assert.rejects(
+  ensureEngine({source:fixture.dir,p,integrity,download:async(seen,target)=>fs.writeFileSync(target,archive),environment:{}}),
+  /SHA-256 不匹配/
+ );
+ const cacheDir=path.dirname(engineCachePath(p,integrity,key));
+ assert.deepEqual(fs.existsSync(cacheDir)?fs.readdirSync(cacheDir):[],[]);
 });
 test('ensureEngine prefers a verified offline asset over a stale source binary',async t=>{
  const p=fakePaths(t);const fixture=packageFixture(t);

@@ -184,6 +184,28 @@ Rules:
     return text.length > most ? `…${text.slice(-(most - 1))}` : text;
   }
 
+  // The overview shows endpoints as 127.0.0.1:58160; the full URL stays in
+  // the hover title so the grid never truncates "http://..." mid-address.
+  function endpointText(value) {
+    return String(value || '').replace(/^https?:\/\//, '') || '—';
+  }
+
+  // The release directory is .../releases/0.2.85-TvWzm4; only the basename
+  // changes between installs. The absolute path stays in the hover title.
+  function releaseName(value) {
+    return String(value || '').split(/[\\/]/).filter(Boolean).pop() || '';
+  }
+
+  function uptimeText(seconds) {
+    const total = Math.max(0, Math.round(Number(seconds) || 0));
+    if (total < 60) return `${total} 秒`;
+    if (total < 3600) return `${Math.floor(total / 60)} 分钟`;
+    const hours = Math.floor(total / 3600);
+    // One column fits "PID 92888 · 2 小时"; minute precision stays in the tooltip.
+    if (hours < 24) return `${hours} 小时`;
+    return `${Math.floor(hours / 24)} 天`;
+  }
+
   // Never surface the account name in the console: every absolute path from
   // the server is shown with its home directory collapsed to "~".
   function prettyPath(value) {
@@ -357,6 +379,23 @@ Rules:
     return wrap;
   }
 
+  // The overview carries twenty-ish fields now; one flat list turned into a
+  // wall of numbers. It stays a single .grid card: each row has its section
+  // head in the first column and the fields in a subgrid spanning the rest,
+  // so narrow panels wrap fields under the field columns, not under the head.
+  function overviewSection(title, entries) {
+    const row = document.createElement('div');
+    row.className = 'overview-row';
+    const head = document.createElement('div');
+    head.className = 'overview-section-head';
+    head.textContent = title;
+    const items = document.createElement('div');
+    items.className = 'overview-section-items';
+    items.append(...entries);
+    row.append(head, items);
+    return row;
+  }
+
   // The CLI cards follow the settings-card layout: a short label with a "?"
   // tip, and a read-only value. Long explanations live in the tip so the two
   // cards stay scannable and the buttons keep the visual weight.
@@ -452,11 +491,12 @@ Rules:
       ? '内存 · 不落盘'
       : (overview.database ? `${bytes(overview.database.size)} · bridge.db` : '未创建');
     const retention = overview.retention;
-    const retentionText = !retention
+    const retentionTitle = !retention
       ? '尚未运行'
       : (retention.error
         ? `上次失败 · ${shorten(retention.error)}`
         : `上次 ${timeText(retention.at)} · 调用 ${numberText(retention.calls)} / 会话 ${numberText(retention.sessions)}`);
+    const retentionText = retention && !retention.error ? timeText(retention.at) : '—';
     const cursor = overview.cursor;
     const cursorText = cursor?.version
       ? `${cursor.version}${cursor.tested ? ' · 已实测' : ' · 未验证'}`
@@ -479,47 +519,67 @@ Rules:
       + ` 控制台「请求协议选择」：${configuredProtocolLabel}。${networkSource ? ` ${networkSource}。` : ''}`
       + (protocolMismatch ? ' 当前实际协议与所选协议不一致：桥接正在自动重载 Grok Build Agent Host 完成切换（约 2–4 秒）；若长时间未变化，请查看后台日志。' : '');
 
-    const grid = $('overview');
-    grid.replaceChildren(
-      item('版本', versionMismatch ? `${versionText} · 后台 ${runtimeVersion}` : versionText, {
-        mono: true,
-        tone: versionMismatch ? 'warn' : '',
-        title: versionMismatch ? '后台进程仍在运行旧版本：重启后台后，新参数才会生效' : ''
-      }),
-      item('Grok Build', cursorText, {tone: cursor?.version && !cursor.tested ? 'warn' : '', title: cursor?.hint || ''}),
-      item('请求协议', networkText, {
-        tone: network?.reason === 'client_session_fallback' || protocolMismatch ? 'warn' : '',
-        title: networkTitle
-      }),
-      item('运行模式', `${engineModeText}${switching ? ' · 切换中' : ''}`, {tone: switching ? 'warn' : ''}),
-      item('模型目录', officialModelsText, {tone: officialSwitching ? 'warn' : (engineOfficialModels ? 'ok' : '')}),
-      item('数据库', databaseText, {tone: engineMode === 'lite' ? 'ok' : ''}),
-      item('自动清理', retentionText, {tone: retention?.error ? 'warn' : ''}),
-      item('后台监视器', overview.supervisor.alive
-        ? `运行中 · PID ${overview.supervisor.pid}`
-        : '未运行', {tone: overview.supervisor.alive ? 'ok' : 'warn'}),
-      item('后台服务', overview.serviceSupported === false
-        ? `当前平台（${overview.platform || '未知'}）不支持`
-        : (overview.launchAgent?.registered ? (overview.launchAgent.state || '已加载') : '未加载'),
-        {tone: overview.serviceSupported === false || !overview.launchAgent?.registered ? 'warn' : 'ok'}),
-      item('原生引擎', overview.engine.alive
-        ? `运行中 · PID ${overview.engine.pid}`
-        : (runtime?.state === 'error'
-          ? '启动失败'
-          : (runtime?.state === 'connected' || runtime?.state === 'standby'
-            ? '启动中…'
-            : (overview.supervisor?.alive ? '等待连接' : '未运行'))), {
-        tone: overview.engine.alive ? 'ok' : (runtime?.state === 'error' || runtime?.state === 'connected' || runtime?.state === 'standby' ? 'warn' : ''),
-        title: !overview.engine.alive && !overview.connection?.exists ? '无模型时引擎会以待机模式启动；配置并连接模型后自动生效' : ''
-      }),
-      item('代理端口', runtime?.proxy || '—', {mono: true}),
-      item('后端端口', runtime?.backend || '—', {mono: true}),
-      item('当前模型', model || '—'),
-      item('模型数', models ? String(models) : '—'),
-      item('状态更新', timeText(runtime?.updated)),
-      item('安装时间', timeText(overview.installation?.installed)),
-      item('release', overview.installation?.release ? shorten(prettyPath(overview.installation.release)) : '—', {mono: true, title: prettyPath(overview.installation?.release || '')}),
-      item('控制服务', `PID ${overview.control.pid} · ${overview.control.uptime}s`, {mono: true})
+    const engineVersion = overview.engine?.version || null;
+    const overviewRoot = $('overview');
+    overviewRoot.replaceChildren(
+      overviewSection('运行状态', [
+        item('后台服务', overview.serviceSupported === false
+          ? `当前平台（${overview.platform || '未知'}）不支持`
+          : (overview.launchAgent?.registered ? (overview.launchAgent.state || '已加载') : '未加载'),
+          {tone: overview.serviceSupported === false || !overview.launchAgent?.registered ? 'warn' : 'ok'}),
+        item('后台监视器', overview.supervisor.alive
+          ? `运行中 · PID ${overview.supervisor.pid}`
+          : '未运行', {tone: overview.supervisor.alive ? 'ok' : 'warn'}),
+        item('原生引擎', overview.engine.alive
+          ? `运行中 · PID ${overview.engine.pid}`
+          : (runtime?.state === 'error'
+            ? '启动失败'
+            : (runtime?.state === 'connected' || runtime?.state === 'standby'
+              ? '启动中…'
+              : (overview.supervisor?.alive ? '等待连接' : '未运行'))), {
+          tone: overview.engine.alive ? 'ok' : (runtime?.state === 'error' || runtime?.state === 'connected' || runtime?.state === 'standby' ? 'warn' : ''),
+          title: !overview.engine.alive && !overview.connection?.exists ? '无模型时引擎会以待机模式启动；配置并连接模型后自动生效' : ''
+        }),
+        item('控制服务', overview.control.uptime === undefined || overview.control.uptime === null
+          ? `PID ${overview.control.pid}`
+          : `PID ${overview.control.pid} · ${uptimeText(overview.control.uptime)}`, {
+          mono: true,
+          title: overview.control.uptime === undefined || overview.control.uptime === null
+            ? `PID ${overview.control.pid}`
+            : `PID ${overview.control.pid} · 已运行 ${uptimeText(overview.control.uptime)}`
+        }),
+        item('请求协议', networkText, {
+          tone: network?.reason === 'client_session_fallback' || protocolMismatch ? 'warn' : '',
+          title: networkTitle
+        }),
+        item('状态更新', timeText(runtime?.updated))
+      ]),
+      overviewSection('连接与模型', [
+        item('当前模型', model || '—', {title: model || ''}),
+        item('模型数', models ? String(models) : '—'),
+        item('模型目录', officialModelsText, {tone: officialSwitching ? 'warn' : (engineOfficialModels ? 'ok' : '')}),
+        item('运行模式', `${engineModeText}${switching ? ' · 切换中' : ''}`, {tone: switching ? 'warn' : ''}),
+        item('Grok Build', cursorText, {tone: cursor?.version && !cursor.tested ? 'warn' : '', title: cursor?.hint || ''}),
+        item('代理端口', endpointText(runtime?.proxy), {mono: true, title: runtime?.proxy || ''}),
+        item('后端端口', endpointText(runtime?.backend), {mono: true, title: runtime?.backend || ''})
+      ]),
+      overviewSection('版本与环境', [
+        item('版本', versionMismatch ? `${versionText} · 后台 ${runtimeVersion}` : versionText, {
+          mono: true,
+          tone: versionMismatch ? 'warn' : '',
+          title: versionMismatch ? '后台进程仍在运行旧版本：重启后台后，新参数才会生效' : ''
+        }),
+        item('引擎版本', engineVersion || '—', {
+          mono: true,
+          title: engineVersion ? '随当前安装发布的底层原生引擎版本（integrity.json 的 engineVersion）' : ''
+        }),
+        item('release', overview.installation?.release
+          ? (releaseName(overview.installation.release) || shorten(prettyPath(overview.installation.release)))
+          : '—', {mono: true, title: prettyPath(overview.installation?.release || '')}),
+        item('数据库', databaseText, {tone: engineMode === 'lite' ? 'ok' : ''}),
+        item('自动清理', retentionText, {tone: retention?.error ? 'warn' : '', title: retentionTitle}),
+        item('安装时间', timeText(overview.installation?.installed))
+      ])
     );
 
     const savedSettings = overview.settings?.values;

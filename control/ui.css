@@ -177,6 +177,19 @@ a.link-button:hover { border-color: var(--line-strong); background: var(--surfac
 .item .v.warn { color: var(--amber); }
 .item .v.bad { color: var(--red); }
 
+/* ---------- 组件层：概览分组 ---------- */
+/* 概览仍是原来的一整块 .grid 卡片：每行由「组标题 + 字段区」组成，标题占
+   第一列，字段区用 subgrid 继承同一套列轨道——宽屏每组一行，更窄时字段
+   换行仍从字段列对齐，不会掉回标题列。标题沿用设置分组的竖条标记。 */
+.overview-row { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: start; }
+.overview-section-head { grid-column: 1; display: flex; align-items: flex-start; gap: 6px; padding: 10px 6px 0 12px; font-size: 11px; font-weight: 600; letter-spacing: .04em; line-height: 1.5; color: var(--magpie-muted, var(--muted)); white-space: nowrap; }
+.overview-section-head::before { content: ""; flex-shrink: 0; width: 3px; height: 11px; margin-top: 4px; border-radius: 2px; background: var(--magpie-accent, var(--accent)); }
+.overview-section-items { grid-column: 2 / -1; display: grid; grid-template-columns: subgrid; align-items: start; }
+@media (max-width: 520px) {
+  .overview-row { display: flex; flex-direction: column; gap: 2px; }
+  .overview-section-items { display: grid; grid-template-columns: 1fr; }
+}
+
 /* ---------- 组件层：卡片 ---------- */
 .card { border: 1px solid var(--magpie-line, var(--line)); border-radius: var(--r-lg); background: var(--magpie-card, var(--card)); padding: 14px 16px 16px; box-shadow: var(--shadow-1); }
 .card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }

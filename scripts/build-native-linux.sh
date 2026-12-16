@@ -28,8 +28,8 @@ else
   esac
   rust_target=""
 fi
-git clone --branch engine-0.2.35 --depth 1 https://github.com/kingchen95272025/cursor-byok-enhanced.git "$bridge_build/source"
-[ "$(git -C "$bridge_build/source" rev-parse HEAD)" = d0581fad4725a5c6895f60d9d8ab6024457bdd07 ]
+git clone --branch engine-0.2.36 --depth 1 https://github.com/kingchen95272025/cursor-byok-enhanced.git "$bridge_build/source"
+[ "$(git -C "$bridge_build/source" rev-parse HEAD)" = dda2cd8ac675e4f9861f6e9a17846b83abd5211b ]
 # Share one target directory between the test and release builds: otherwise
 # every dependency is compiled twice in a fresh container.
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$bridge_build/target}"
@@ -82,7 +82,7 @@ assets=data.setdefault('engineAssets',{})
 assets.setdefault('baseUrl','https://github.com/kingchen95272025/magpie-agent-cursor-bridge-enhanced/releases/download')
 assets.setdefault('files',{})[f'linux-{arch}']={
     'release': f"v{data['version']}",
-    'name': f"cursor-magpie-bridge-{engine_version}-linux-{arch}",
+    'name': f"cursor-magpie-bridge-{engine_version}-linux-{arch}.gz",
 }
 (p/'integrity.json').write_text(json.dumps(data,indent=2)+'\n')
 PY

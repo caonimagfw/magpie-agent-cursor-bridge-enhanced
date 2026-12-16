@@ -325,6 +325,21 @@ async function runMagpieConnect(model) {
   }
 }
 
+// The staged release carries a copy of integrity.json (install.js copies it
+// beside bridge.js), so its engineVersion is what the installed engine binary
+// reports. A source checkout without an installation falls back to the
+// repository copy; older packages without the field simply show nothing.
+function installedEngineVersion(repoRoot, installation) {
+  const candidates = [];
+  if (installation?.release) candidates.push(path.join(installation.release, 'integrity.json'));
+  candidates.push(path.join(repoRoot, 'integrity.json'));
+  for (const file of candidates) {
+    const value = readJson(file)?.engineVersion;
+    if (typeof value === 'string' && value) return value;
+  }
+  return null;
+}
+
 async function overview(repoRoot, port) {
   const p = paths(repoRoot);
   const settings = readBridgeSettings(p.root);
@@ -386,7 +401,8 @@ async function overview(repoRoot, port) {
     engine: {
       pid: enginePid,
       alive: !!enginePid && alive(enginePid),
-      expected: engineCommand.includes('cursor-magpie-bridge')
+      expected: engineCommand.includes('cursor-magpie-bridge'),
+      version: installedEngineVersion(repoRoot, installation)
     },
     launchAgent: agent,
     platform: platform.platform,

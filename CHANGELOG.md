@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.85（引擎体积优化与压缩分发、控制台概览整理，引擎 0.2.36）
+
+- **引擎发布体积优化（引擎 0.2.36）**：引擎仓库根 `Cargo.toml` 新增 `[profile.release]`：`strip = "symbols"`、`lto = "thin"`、`codegen-units = 1`；保留 `panic = "unwind"` 与全部 8 种 tree-sitter 语法。五平台引擎体积（原始 → 新，括号内为 gzip 后下载大小）：
+  - macOS arm64：51.1 → 33.7 MB（gzip 11.6 MB）
+  - macOS x64：53.1 → 35.5 MB（gzip 12.5 MB）
+  - Windows x64：86.3 → 36.0 MB（gzip 12.5 MB）
+  - Linux x64：53.5 → 44.0 MB（gzip 14.6 MB）
+  - Linux arm64：49.0 → 40.9 MB（gzip 14.4 MB）
+- **统一加密后端为 ring**：`rcgen` 去掉 `aws_lc_rs` feature（使用默认 `ring`），本地代理 `RcgenAuthority` 与 rustls connector 改用 `rustls::crypto::ring::default_provider()`；vendored `hudsucker` 的 `tokio-rustls` 关闭默认 feature 并显式启用 `ring`，不再经默认值引入 `aws-lc-rs`；`aws-lc-rs` / `aws-lc-sys`（CMake 构建的 4.3 MB 静态库）与 `cmake`、`fs_extra` 等依赖从 `Cargo.lock` 移除。
+- **本地 CA 兼容（无感知升级）**：ring 不提供 RSA 密钥生成，新建 CA 改为 ECDSA P-256；既有 RSA CA 私钥仍由 `KeyPair::from_pem` 正常加载并继续签发叶子证书，**已信任 CA 的用户升级后无需重新信任**。本机以 0.2.84 的旧 RSA 3072 CA 实测：新引擎 `--init-ca` 返回 `{"ca":"ready"}`、CA 文件与 SHA-256 不变，经代理 HTTPS 叶证书由旧 CA 正常签发；空目录新建 CA 为 ECDSA P-256。
+- **引擎资产 gzip 压缩分发**：`integrity.json` 的资产名带 `.gz` 后缀（如 `cursor-magpie-bridge-0.2.36-darwin-arm64.gz`）；`ensureEngine` 下载后流式 gunzip 再按 `integrity.json` 的二进制 SHA-256 校验，缓存与 stage 布局保持未压缩二进制名，校验成功后清理临时压缩包；`upload-engine-assets.sh` 上传前以 gzip -9 压缩并显示「原始 → 压缩」大小；`CURSOR_BRIDGE_ENGINE_ASSET_DIR` 离线目录可放未压缩二进制（资产名去掉 `.gz` 或 `cursor-magpie-bridge` 均可识别）；旧 Release 的未压缩资产与旧版本插件不受影响。
+- **无感知升级**：沿用 0.2.84 起的插件宿主自动初始化；升级只下载更小的 `.gz` 资产并 stage 新 release，旧 release 与引擎缓存由既有清理逻辑移除，`connection.json`、模型目录、CA 与设置保持不变。
+- **控制台概览整理与引擎版本**：仍为原来的一整块卡片，块内用行首小标题分「运行状态 / 连接与模型 / 版本与环境」三组：组标题占每行第一列，字段区用 subgrid 继承同一套列轨道（8 列及更宽时每组一行、列宽等距；更窄时字段换行仍从字段列对齐，≤520px 改为单列）；新增「引擎版本」显示底层原生引擎版本（`overview.engine.version` 读取安装 release / 仓库 `integrity.json` 的 `engineVersion`）；「控制服务」精简为 `PID · N 分钟`（超过 1 小时显示小时/天，完整表述在悬停提示），「自动清理」与「安装时间」同为完整时间格式（失败原因与调用/会话数在悬停提示），所有字段保持单列等宽；代理/后端端口显示为 `127.0.0.1:端口`（完整 URL 在悬停提示），`release` 显示目录名（完整路径在悬停提示）。
+- **测试**：桥接全量 400 项（375 通过、25 项 Windows 用例跳过、0 失败）；新增 gzip 资产下载解压/离线未压缩文件/损坏压缩包/解压后摘要不匹配（含成功路径无临时压缩包残留）5 项，以及概览 `engine.version` 接口断言、分组与引擎版本/端口展示断言。引擎 `cargo fmt --all -- --check`、严格 clippy 与 `cargo test -p cursor-server` 全部通过。
+- **实测**：本机 macOS arm64 真机回归：0.2.84 / 引擎 0.2.35 直接 `bash setup.command` 升级至 0.2.85 / 引擎 0.2.36，新 release `0.2.85-TvWzm4`（旧 release 自动清理）；CA、connection、模型（8 个）不变；经代理 HTTPS 200 且叶证书签发者 `CN=Cursor BYOK Local CA`；`cursor-agent` 真实模型请求返回 `OK`（引擎日志 `Run ended outcome=Completed`）；控制台概览在宽屏 / 8 列（1400px）/ 窄屏下截图验证等宽列对齐、无截断。
+- **引擎**：升级至 0.2.36（`engine-0.2.36`，commit `dda2cd8`），五平台引擎从该标签重建，`engineAssets` 指向 `v0.2.85` 的 `.gz` 资产。
+- 版本号升至 0.2.85。
+
 ## 0.2.84（首次安装自动启动与无模型待机启动，引擎 0.2.35）
 
 - **首次安装 / 升级自动启动**：插件宿主（`control/host.js`）启动控制服务时调用 `maybeAutoSetup`：缺少 `installation.json`、安装版本与当前插件不一致（覆盖 Magpie 市场更新只替换插件文件、不执行 `setup.command` 的情况）或 release 缺失时，自动执行 `setup.command` / `install.js setup` 完成初始化并启动后台，不再要求用户先点「启动」；已安装且版本一致时不打扰，用户手动「停止」后也不会被宿主重载自动拉起。进度写入 `auto-setup.json`，控制台显示「正在自动初始化…」或失败原因（附安装器最后一行输出）并可点「启动」重试；同版本运行中或已失败不会在宿主重载时重复触发，遗留的死亡 pid 记录会被新尝试接管。

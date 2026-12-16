@@ -102,6 +102,20 @@ test('console save button does not depend on form submission', () => {
   assert.match(ui, /\$\('settingsForm'\)\.addEventListener\('submit', saveSettings\)/);
 });
 
+test('console overview groups its fields and shows the engine version', () => {
+  const ui = fs.readFileSync(path.join(repoRoot, 'control/ui.js'), 'utf8');
+  const html = fs.readFileSync(path.join(repoRoot, 'control/ui.html'), 'utf8');
+  assert.match(html, /<section class="grid" id="overview"/);
+  for (const group of ['运行状态', '连接与模型', '版本与环境']) {
+    assert.ok(ui.includes(`overviewSection('${group}'`), `overview group: ${group}`);
+  }
+  assert.match(ui, /item\('引擎版本', engineVersion/);
+  // Long endpoint URLs stay readable: the protocol prefix is hidden and the
+  // full URL stays in the hover title.
+  assert.match(ui, /function endpointText/);
+  assert.match(ui, /item\('代理端口', endpointText\(runtime\?\.proxy\)/);
+});
+
 test('protocol selector explains dynamic switching and syncs external changes', () => {
   const html = fs.readFileSync(path.join(repoRoot, 'control/ui.html'), 'utf8');
   const tip = html.match(/请求协议选择<span[^>]*data-tip="([^"]+)"/)?.[1] || '';
@@ -143,6 +157,7 @@ test('control console serves a tokenised page and guards /api', async (t) => {
   assert.equal(overview.version, '9.9.9');
   assert.equal(overview.runtime.state, 'connected');
   assert.equal(overview.connection.gateway, 'http://127.0.0.1:3425/v1');
+  assert.equal(overview.engine.version, JSON.parse(fs.readFileSync(path.join(repoRoot, 'integrity.json'), 'utf8')).engineVersion);
   assert.doesNotMatch(ok.body, /secret-gateway-key/);
 
   const evilHost = await request(port, {path: '/api/status', headers: {'x-magpiebridge-token': token, host: 'evil.example'}});
