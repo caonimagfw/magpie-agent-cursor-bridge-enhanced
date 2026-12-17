@@ -419,7 +419,11 @@ test('control settings validate and are written to the bridge root', async (t) =
   assert.equal(badName.status, 400);
   assert.match(badName.body, /80 个字符/);
 
-  const expected = {runMode: 'lite', subagentMode: 'sync', orcaTakeover: 'off', grokTakeover: 'on', showOfficialModels: false, httpProtocol: 'auto', refreshSeconds: 20, gatewayGraceSeconds: 90, logLimitMB: 6, tracesRetentionDays: 14, sessionsRetentionDays: 30, modelNames: {'group/opus': 'Opus 4.5'}, modelOrder: ['group/sonnet', 'group/opus'], modelHidden: ['group/sonnet'], modelEndpoints: {'group/opus': 'chat'}, agentReview: {mode: 'official', model: '', budget: 'standard', instructions: ''}};
+  const badAutoReview = await request(port, {method: 'POST', path: '/api/settings', headers, body: JSON.stringify({autoReview: {mode: 'magpie'}})});
+  assert.equal(badAutoReview.status, 400);
+  assert.match(badAutoReview.body, /必须指定模型/);
+
+  const expected = {runMode: 'lite', subagentMode: 'sync', orcaTakeover: 'off', grokTakeover: 'on', showOfficialModels: false, httpProtocol: 'auto', refreshSeconds: 20, gatewayGraceSeconds: 90, logLimitMB: 6, tracesRetentionDays: 14, sessionsRetentionDays: 30, modelNames: {'group/opus': 'Opus 4.5'}, modelOrder: ['group/sonnet', 'group/opus'], modelHidden: ['group/sonnet'], modelEndpoints: {'group/opus': 'chat'}, agentReview: {mode: 'official', model: '', budget: 'standard', instructions: ''}, autoReview: {mode: 'official', model: ''}};
   const good = await request(port, {method: 'POST', path: '/api/settings', headers, body: JSON.stringify(expected)});
   assert.equal(good.status, 200);
   assert.deepEqual(JSON.parse(good.body).settings, expected);
@@ -444,6 +448,11 @@ test('control settings validate and are written to the bridge root', async (t) =
   const savedProtocol = JSON.parse(fs.readFileSync(file, 'utf8'));
   assert.equal(savedProtocol.httpProtocol, 'http2');
   assert.equal(savedProtocol.refreshSeconds, 25, 'unrelated settings survive a protocol-only save');
+
+  const autoReview = await request(port, {method: 'POST', path: '/api/settings', headers, body: JSON.stringify({autoReview: {mode: 'magpie', model: 'group/opus'}})});
+  assert.equal(autoReview.status, 200);
+  assert.deepEqual(JSON.parse(autoReview.body).settings.autoReview, {mode: 'magpie', model: 'group/opus'});
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).refreshSeconds, 25, 'unrelated settings survive an Auto-Review-only save');
 });
 
 test('update check forces past the cache', async (t) => {

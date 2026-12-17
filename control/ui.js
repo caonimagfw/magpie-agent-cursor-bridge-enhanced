@@ -615,6 +615,7 @@ Rules:
     if (values?.orcaTakeover !== undefined) $('orcaTakeover').value = values.orcaTakeover;
     if (values?.showOfficialModels !== undefined) $('showOfficialModels').value = values.showOfficialModels ? 'on' : 'off';
     fillAgentReview(values?.agentReview);
+    fillAutoReview(values?.autoReview);
     for (const key of ['refreshSeconds', 'gatewayGraceSeconds', 'logLimitMB', 'tracesRetentionDays', 'sessionsRetentionDays']) {
       if (values?.[key] !== undefined) $(key).value = values[key];
     }
@@ -685,9 +686,7 @@ Rules:
     }
   }
 
-  async function fillAgentReviewModels(selected) {
-    const select = $('agentReviewModel');
-    if (!select) return;
+  async function ensureAgentModels() {
     if (!agentModels.models) {
       try {
         const data = await api('/api/agent/models');
@@ -696,10 +695,21 @@ Rules:
         agentModels = {at: Date.now(), models: [], connected: null};
       }
     }
-    const ids = (agentModels.models || []).map((model) => model.id);
+    return agentModels;
+  }
+
+  async function fillModelSelect(selectId, selected) {
+    const select = $(selectId);
+    if (!select) return;
+    const models = await ensureAgentModels();
+    const ids = (models.models || []).map((model) => model.id);
     if (selected && !ids.includes(selected)) ids.push(selected);
     select.replaceChildren(...ids.map((id) => new Option(id, id)));
     select.value = selected || '';
+  }
+
+  function fillAgentReviewModels(selected) {
+    return fillModelSelect('agentReviewModel', selected);
   }
 
   function syncAgentReviewControls() {
@@ -708,6 +718,43 @@ Rules:
     if (!mode || !model) return;
     model.disabled = mode.value !== 'magpie';
     updateAgentReviewInstructionsHint();
+  }
+
+  function fillAutoReview(value) {
+    const mode = value?.mode === 'magpie' ? 'magpie' : 'official';
+    $('autoReviewMode').value = mode;
+    fillAutoReviewModels(value?.model || '');
+    syncAutoReviewControls();
+  }
+
+  function fillAutoReviewModels(selected) {
+    return fillModelSelect('autoReviewModel', selected);
+  }
+
+  function syncAutoReviewControls() {
+    const mode = $('autoReviewMode');
+    const model = $('autoReviewModel');
+    if (!mode || !model) return;
+    model.disabled = mode.value !== 'magpie';
+    const state = $('autoReviewState');
+    if (state) state.textContent = `${mode.value === 'magpie' ? 'Magpie' : '官方'} · 展开后编辑`;
+  }
+
+  async function saveAutoReviewSettings() {
+    const hint = $('autoReviewHint');
+    const mode = $('autoReviewMode')?.value === 'magpie' ? 'magpie' : 'official';
+    const model = $('autoReviewModel')?.value.trim() || '';
+    if (mode === 'magpie' && !model) {
+      if (hint) hint.textContent = '选择 Magpie 模型作为分类器时必须指定模型';
+      return;
+    }
+    try {
+      await api('/api/settings', {method: 'POST', body: {autoReview: {mode, model}}});
+      if (hint) hint.textContent = '已保存，引擎将在数秒内重启';
+      loadStatus({quiet: true});
+    } catch (error) {
+      if (hint) hint.textContent = `保存失败：${error.message}`;
+    }
   }
 
   // The parameters card is collapsed by default; while closed the summary
@@ -1062,8 +1109,8 @@ Rules:
       // re-serialises only the settings keys it knows and silently drops new
       // ones. Never report "saved" when the response does not echo the value:
       // the supervisor would never see it.
-      const dropped = Object.keys(body).filter((key) => key === 'agentReview'
-        ? JSON.stringify(result.settings?.agentReview) !== JSON.stringify(body.agentReview)
+      const dropped = Object.keys(body).filter((key) => (key === 'agentReview' || key === 'autoReview')
+        ? JSON.stringify(result.settings?.[key]) !== JSON.stringify(body[key])
         : result.settings?.[key] !== body[key]);
       if (dropped.length) {
         $('settingsHint').textContent = `保存未生效（${dropped.join('、')}）：控制台服务可能仍在运行旧版本，请完全退出并重启 Magpie 后重试`;
@@ -3212,6 +3259,8 @@ Rules:
     $('agentReviewInstructionsReset')?.addEventListener('click', resetAgentReviewInstructions);
     $('agentReviewInstructions')?.addEventListener('input', updateAgentReviewInstructionsHint);
     $('saveAgentReview')?.addEventListener('click', saveAgentReviewSettings);
+    $('autoReviewMode')?.addEventListener('change', syncAutoReviewControls);
+    $('saveAutoReview')?.addEventListener('click', saveAutoReviewSettings);
     initSettingTips();
     $('saveModelNames').addEventListener('click', saveModelNames);
     $('modelNamesCard').addEventListener('toggle', () => {

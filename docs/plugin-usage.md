@@ -1,6 +1,6 @@
 # Grok Build（Cursor）· Magpie Bridge 插件使用教程
 
-> 适用版本：`0.2.87`。本文控制台截图来自真实实例；本地路径、PID、模型名与部分列表已脱敏或替换为示例数据。
+> 适用版本：`0.2.88`。本文控制台截图来自真实实例；本地路径、PID、模型名与部分列表已脱敏或替换为示例数据。
 
 ---
 
@@ -197,7 +197,7 @@ Bridge 会把 `group/<id>` 当作一个普通模型同步到 Grok Build 菜单�
 在 **Magpie → Plugins** 添加快捷安装地址（固定版本）：
 
 ```text
-github:<owner>/magpie-agent-cursor-bridge-enhanced#v0.2.87
+github:<owner>/magpie-agent-cursor-bridge-enhanced#v0.2.88
 ```
 
 完整地址见 README 顶部的安装地址，把末尾 tag 换成目标版本即可。
@@ -280,6 +280,7 @@ Bridge 控制台的入口有三个位置，打开的是同一个本机页面 `ht
 | 引擎日志上限 | 4 MiB | 下次后台启动生效 |
 | 调用日志保留 | 7 天 | 由独立子进程后台分批清理，不占用主循环、不中断对话；`0` 表示不自动清理 |
 | 历史会话保留 | 0（关闭） | 同上；开启后按天清理历史会话，blob 内容保留 |
+| Auto-Review 分类器 | Cursor 官方分类器 | 对应控制台「Auto-Review」卡片；保存后重启引擎。官方模式用当前 Cursor 账号调用官方 `ClassifyAgentAutoReview`（按 Cursor 规则计费，未订阅/401/超时等失败按 fail-closed 转手动审批）；选择「Magpie 模型」时由引擎在本地用所选模型分类，并本地响应 `/aiserver.v1.AiService/ClassifyAgentAutoReview`（供 managed-local / 私有推理客户端直连） |
 
 保存后，设置写入 `~/.config/magpie-cursor-bridge/bridge-settings.json`。控制台的「可编辑参数」和「模型显示名」两个表单只提交各自字段，服务端会与现有配置合并，不会互相清空。
 

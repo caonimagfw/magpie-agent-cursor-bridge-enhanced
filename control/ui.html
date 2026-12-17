@@ -295,6 +295,37 @@
     </div>
   </details>
 
+  <details id="autoReviewCard" class="card model-names-card agent-review-card">
+    <summary>
+      <span class="model-names-title"><h2>Auto-Review</h2><span class="hint">Run Mode「Auto-Review」分类器来源与模型</span></span>
+      <span class="hint model-names-state" id="autoReviewState">展开后编辑</span>
+    </summary>
+    <div class="db-body">
+      <div class="settings-row">
+        <div class="setting">
+          <span class="label">分类器来源<span class="tip" role="button" tabindex="0" aria-label="Auto-Review 分类器来源说明" data-tip="Run Mode 选择「Auto-Review」时，每个需要授权的动作（Shell、MCP、Web Fetch 等）由这里选择的分类器判定是否自动放行：「Cursor 官方分类器」调用 Cursor 官方 ClassifyAgentAutoReview 服务，需要已登录且有订阅/额度，按 Cursor 规则计费，调用失败或无权限时转手动审批（不会自动放行）；「Magpie 模型」由桥接引擎在本地用所选模型分类，不依赖 Cursor 订阅，模型调用与计费走 Magpie。切换会重启引擎，当前对话可能中断一次。">?</span></span>
+          <label class="field select" for="autoReviewMode"><select id="autoReviewMode" aria-label="Auto-Review 分类器来源">
+            <option value="official">Cursor 官方分类器（官方服务）</option>
+            <option value="magpie">Magpie 模型（本地分类）</option>
+          </select></label>
+        </div>
+        <div class="setting">
+          <span class="label">Magpie 模型<span class="tip" role="button" tabindex="0" aria-label="Auto-Review Magpie 分类器模型说明" data-tip="「分类器来源」选择 Magpie 时生效：Auto-Review 固定使用这里选中的 Magpie 模型（全局生效），用于判断每个待执行动作是否可以自动放行；官方模式忽略此设置。">?</span></span>
+          <label class="field select" for="autoReviewModel"><select id="autoReviewModel" aria-label="Auto-Review Magpie 分类器模型">
+            <option value="">（选择模型）</option>
+          </select></label>
+        </div>
+      </div>
+      <span class="hint">Auto-Review 只决定动作是否需要手动审批；允许列表（allowlist）仍会生效。官方模式调用失败时动作会转为手动审批；没有 Cursor 订阅时请选择 Magpie 模型。保存后引擎自动重启生效。</span>
+      <div class="model-names-actions">
+        <span id="autoReviewHint" class="hint"></span>
+        <span class="actions-right">
+          <button id="saveAutoReview" class="primary" type="button">保存 Auto-Review</button>
+        </span>
+      </div>
+    </div>
+  </details>
+
   <details id="dbCard" class="card db-card">
     <summary>
       <span class="db-title"><h2>数据库管理</h2><span class="hint">bridge.db · 分类查看与清理</span></span>

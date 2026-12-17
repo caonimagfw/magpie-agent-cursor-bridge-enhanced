@@ -216,6 +216,17 @@ test('an official-models toggle restarts the engine once',async()=>{
   assert.equal(connected.engineOfficialModels,true);
 });
 
+test('an Auto-Review classifier change restarts the engine once',async()=>{
+  let calls=0;
+  const h=harness({
+    isEnding:(state)=>state.spawns.length>=2,
+    configure:()=>({...BASE_SETTINGS,autoReview:calls++===0?{mode:'official',model:''}:{mode:'magpie',model:'group/opus'}})
+  });
+  await h.supervisor.run();
+  assert.equal(h.state.spawns.length,2,'a classifier source change restarts the engine once');
+  assert.equal(h.state.children[0].kills.length,1,'the old engine stops before the new one starts');
+});
+
 test('a request protocol change needs no engine restart',async()=>{
   let calls=0;
   const h=harness({

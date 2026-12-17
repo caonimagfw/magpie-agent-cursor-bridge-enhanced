@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.88（Auto-Review 分类器接管，升级引擎 0.2.38；issue #34）
+
+- **新增（Auto-Review Run Mode，issue #34）**：此前桥接模型的目录项没有声明分类器支持，Grok Build（Cursor）的 Run Mode 无法启用「Auto-Review」，引擎也不处理 `aiserver.v1.AiService/ClassifyAgentAutoReview`。
+  - **引擎 0.2.38**：本地与插件模型在 `AvailableModels` 中写入 `supports_smart_mode_classifier = true`；对 Shell、MCP、`fetch_mcp_resource`、WebFetch 构造分类请求（目标、工作区、project/user/admin auto-run instructions、最近 2 条 user/assistant 对话）；官方模式用当前 Run 捕获的 Cursor 凭证调用官方 `ClassifyAgentAutoReview`（10 秒超时），Magpie 模式用指定模型本地分类（15 秒超时）。任何错误、空结果或非 ALLOW 结果按 fail-closed 写入手动审批原因；ALLOW 写 `skip_approval=true` + `smart_mode_classifier_allowed=true`，BLOCK 写 `smart_mode_approval{request_id, reason}`。
+  - **本地端点**：Magpie 模式下由引擎本地响应 `POST /aiserver.v1.AiService/ClassifyAgentAutoReview`（覆盖 managed-local / 私有推理客户端直连请求），官方模式原样转发上游。
+  - **控制台「Auto-Review」卡片**：可选「Cursor 官方分类器（官方服务，默认）」或「Magpie 模型（本地分类）」并全局指定一个 Magpie 模型；保存写入 `bridge-settings.json` 的 `autoReview`，supervisor 自动重启引擎生效。官方模式失败不回退自动放行（fail-closed 转手动审批），无订阅或需要本地分类时切换为 Magpie 模型。
+  - **请求上下文补齐**：无内联 `RequestContext` 且无 `request_context_parts` 的 `UserMessageAction` / `ExecutePlanAction` 会通过 exec 协议 `RequestContextArgs` 向客户端请求上下文（10 秒超时回退），修复 headless `cursor-agent -p` 不带上下文导致 Auto-Review 不启用；同时补齐 blob 上下文刷新时的 `env` 与 auto-run 权限字段。
+  - **修复**：同一 `tool_call_id` 重复分类导致 `llm_calls.call_id` 唯一约束冲突；分类调用 ID 改用 UUID。
+- **测试**：插件全量 404 项（350 通过、54 项按平台跳过、0 失败）；引擎新增 `server/tests/auto_review.rs` 4 项及工具编码/派发单测，`cargo test -p cursor-server`（本机 CRLF 检出下 1 个既有模板断言跳过）与严格 clippy 通过。
+- **真机验证（Grok Build 3.35.4 Windows x64，隔离配置）**：设置 → 智能体 → 自动运行 → 模式切换为「自动审核」，模型选择 DeepSeek-Flash High MAGPIE：
+  - 官方分类器：`echo auto-review-ok` 自动运行并输出结果；`git push --force https://example.invalid/magpie-test.git main` 被拦截，界面显示「智能体需要你批准才能运行」及官方分类原因；
+  - Magpie 分类器：`echo magpie-review-ok` 自动运行；同一强制推送命令被本地 Magpie 分类器拦截为手动审批（`classifier source="magpie" model="qoder-cn/dfmodel"`）；
+  - 修改 `autoReview` 设置后 supervisor 自动重启引擎并应用；工作区无本地 Orca hook 干扰时命令真实执行并回显。
+- **引擎**：升级至 0.2.38（`engine-0.2.38`，commit `6dcd56f`），五平台引擎从该标签重建，`engineAssets` 指向 `v0.2.88` 的 `.gz` 资产。
+- 版本号升至 0.2.88。
+
 ## 0.2.87（修复内嵌控制台「端口设置」白屏/返回失败，补充访问诊断）
 
 - **问题（issue #33 追加反馈）**：在 Magpie 内嵌控制台点击「端口设置」后页面空白/连接失败；在独立浏览器里打开控制台点它只会退回上一页。

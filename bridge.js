@@ -264,9 +264,10 @@ if(command==='status') {
     // the gateway and hot-loads models as soon as Magpie connects them.
     fetchCatalogue:async(connection,config)=>{
       const agentReview={mode:config.agentReview?.mode||'official',model:config.agentReview?.model||'',budget:config.agentReview?.budget||'standard',instructions:config.agentReview?.instructions||''};
-      if(!connection.models.length) return {...connection,agentReview};
+      const autoReview={mode:config.autoReview?.mode||'official',model:config.autoReview?.model||''};
+      if(!connection.models.length) return {...connection,agentReview,autoReview};
       const catalogue=await gatewayModels(connection);
-      return {...catalogue,agentReview,models:applyModelPreferences(catalogue.models,{modelNames:config.modelNames,modelOrder:config.modelOrder,modelHidden:config.modelHidden,modelEndpoints:config.modelEndpoints,keep:connection.model})};
+      return {...catalogue,agentReview,autoReview,models:applyModelPreferences(catalogue.models,{modelNames:config.modelNames,modelOrder:config.modelOrder,modelHidden:config.modelHidden,modelEndpoints:config.modelEndpoints,keep:connection.model})};
     },
     writeEffective:text=>atomic(file('effective.json'),text),
     // status.json always advertises the configured mode, so the control panel
