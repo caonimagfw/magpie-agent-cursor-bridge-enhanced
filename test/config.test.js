@@ -79,6 +79,7 @@ test('live gateway names win over the recorded connection copy',async t=>{
 test('manifest exposes the control host and the agent-row console page',()=>{
   assert.equal(manifest.main,'./control/host.js');
   assert.equal(manifest.magpie.page.file,'ui/console.html');
+  assert.deepEqual(manifest.magpie.page.service,{port:3580,option:'controlPort'});
   assert.deepEqual(manifest.magpie.actions.map(action=>[action.id,action.menu]),[['console','agent']]);
   assert.equal(manifest.magpie.panels,undefined);
   for(const file of ['control/host.js','control/server.js','control/ui.html','ui/console.html','ui/console-page.js']) assert.ok(fs.existsSync(path.join(root,file)),file);

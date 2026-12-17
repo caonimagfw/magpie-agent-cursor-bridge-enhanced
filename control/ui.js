@@ -3,6 +3,16 @@
 
   const TOKEN = window.__BRIDGE_TOKEN__ || '';
   const PORT = window.__BRIDGE_PORT__ || location.port;
+  // In magpie web the console is served through the plugin page's proxied
+  // service path (/_magpie/plugin/<token>/_magpie/service/), so every API
+  // call has to stay under that prefix instead of the server's root.
+  const SERVICE_BASE = (() => {
+    const marker = '/_magpie/service/';
+    const path = location.pathname || '';
+    const at = path.indexOf(marker);
+    return at >= 0 ? path.slice(0, at + marker.length) : '/';
+  })();
+  const apiPath = (pathname) => SERVICE_BASE + String(pathname).replace(/^\/+/, '');
   const $ = (id) => document.getElementById(id);
   const tokenHeader = 'x-magpiebridge-token';
   const STATES = {
@@ -142,7 +152,7 @@ Rules:
   }
 
   async function api(pathname, {method = 'GET', body} = {}) {
-    const response = await fetch(pathname, {
+    const response = await fetch(apiPath(pathname), {
       method,
       headers: {'content-type': 'application/json', [tokenHeader]: TOKEN},
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -3081,6 +3091,12 @@ Rules:
     for (const id of ['modelEndpointClose', 'modelEndpointOk']) {
       $(id).addEventListener('click', () => $('modelEndpointDialog').close());
     }
+    for (const id of ['portDialogClose', 'portDialogOk']) {
+      $(id).addEventListener('click', () => $('portDialog').close());
+    }
+    $('portDialog').addEventListener('click', (event) => {
+      if (event.target === $('portDialog')) $('portDialog').close();
+    });
     $('storeValueDialog').addEventListener('click', (event) => {
       // A click on the backdrop targets the dialog element itself.
       if (event.target === $('storeValueDialog')) $('storeValueDialog').close();
@@ -3263,9 +3279,21 @@ Rules:
         }
       });
     }
+    // Magpie opens plugin pages in a sandboxed frame and this page then
+    // navigates the frame to 127.0.0.1. On Windows that makes the frame a
+    // cross-origin OOPIF, where history.back() to the plugin page goes out to
+    // the network (wails.localhost) and fails with ERR_CONNECTION_REFUSED; in
+    // a standalone browser it only leaves the console. Show the port and how
+    // to change it in Magpie instead of navigating back.
     $('back').addEventListener('click', () => {
-      if (history.length > 1) history.back();
-      else notice('请回到 Magpie 的 Agents 面板修改控制端口', 'warning');
+      const dialog = $('portDialog');
+      const shownPort = PORT || location.port || '3580';
+      $('portDialogCurrent').textContent = `当前控制端口 127.0.0.1:${shownPort}`;
+      let embedded = true;
+      try { embedded = window.parent !== window; } catch { embedded = true; }
+      $('portDialogEmbedded').hidden = !embedded;
+      $('portDialogStandalone').hidden = embedded;
+      if (dialog && !dialog.open) dialog.showModal();
     });
   }
 

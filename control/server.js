@@ -1308,12 +1308,20 @@ export function createControlServer({
         return res.end('origin not allowed');
       }
 
+      if (req.method === 'GET' && url.pathname === '/healthz') {
+        return sendJson(res, 200, {ok: true, port: ownPort});
+      }
+
       if (req.method === 'OPTIONS') {
         res.writeHead(204, {...corsHeaders(req), 'access-control-max-age': '600'});
         return res.end();
       }
 
       if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
+        // A blank page in Magpie can be a frame that never reached the control
+        // service; the User-Agent (Edg/... in WebView2, Chrome/... in a browser)
+        // tells support which window asked for the console.
+        log(`console page requested (${String(req.headers['user-agent'] || 'unknown').slice(0, 120)})`);
         const html = fs.readFileSync(htmlFile, 'utf8')
           .replace('__CONTROL_TOKEN__', token)
           .replace('__CONTROL_PORT__', String(ownPort))
@@ -1321,13 +1329,15 @@ export function createControlServer({
         // A sandboxed frame has an opaque origin, where CSP 'self' matches
         // nothing. Name the loopback sources explicitly or ui.css/ui.js are
         // refused and the page falls back to unstyled HTML with no handlers.
+        // 'self' stays for magpie web, where Magpie's service proxy rewrites it
+        // to the proxied address the browser can reach.
         const origin = `http://127.0.0.1:${ownPort}`;
         const alt = `http://localhost:${ownPort}`;
         res.writeHead(200, {
           'content-type': 'text/html; charset=utf-8',
           'cache-control': 'no-store',
           'x-content-type-options': 'nosniff',
-          'content-security-policy': `default-src 'none'; script-src ${origin} ${alt} 'unsafe-inline'; style-src ${origin} ${alt} 'unsafe-inline'; img-src ${origin} ${alt} data:; connect-src ${origin} ${alt}; font-src ${origin} ${alt}; base-uri 'none'; form-action 'none'; frame-ancestors 'self' wails: http://wails.localhost http://localhost:* http://127.0.0.1:*`
+          'content-security-policy': `default-src 'none'; script-src 'self' ${origin} ${alt} 'unsafe-inline'; style-src 'self' ${origin} ${alt} 'unsafe-inline'; img-src 'self' ${origin} ${alt} data:; connect-src 'self' ${origin} ${alt}; font-src 'self' ${origin} ${alt}; base-uri 'none'; form-action 'none'; frame-ancestors 'self' wails: http://wails.localhost http://localhost:* http://127.0.0.1:*`
         });
         return res.end(html);
       }

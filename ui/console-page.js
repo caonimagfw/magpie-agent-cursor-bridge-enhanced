@@ -9,6 +9,7 @@
   const $ = (id) => document.getElementById(id);
   const DEFAULT_PORT = 3580;
   let theme = {dark: false, lang: 'zh', tokens: {}};
+  let service = '';
   let options = {};
   let port = DEFAULT_PORT;
   let timer = null;
@@ -34,7 +35,18 @@
     params.set('theme', theme.dark ? 'dark' : 'light');
     const tokens = encodeTokens(theme.tokens);
     if (tokens) params.set('tokens', tokens);
-    return `http://127.0.0.1:${port}/?${params}`;
+    let url;
+    try {
+      // magpie web proxies the page's local service under magpie itself and
+      // hands its address as magpie.service; the desktop window gets none and
+      // goes to 127.0.0.1 as before.
+      url = new URL(service || `http://127.0.0.1:${port}/`, location.href);
+    } catch {
+      url = new URL(`http://127.0.0.1:${port}/`, 'http://127.0.0.1/');
+    }
+    if (!url.pathname.endsWith('/')) url.pathname += '/';
+    url.search = params.toString();
+    return url.href;
   }
 
   function armTimeout(candidate) {
@@ -79,6 +91,7 @@
     try {
       const ready = await magpie?.ready;
       if (ready) theme = ready;
+      if (typeof magpie?.service === 'string') service = magpie.service;
     } catch { /* keep the light default */ }
     try {
       options = (await magpie?.options?.get?.()) || {};

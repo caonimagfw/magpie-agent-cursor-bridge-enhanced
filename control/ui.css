@@ -434,6 +434,9 @@ input[type="checkbox"] { accent-color: var(--magpie-accent, var(--accent)); widt
 .model-endpoint-dialog { width: min(560px, 92vw); }
 .model-endpoint-dialog .store-dialog-body p { margin: 0; line-height: 1.6; }
 .model-endpoint-dialog .store-dialog-foot { justify-content: flex-end; }
+.port-dialog { width: min(560px, 92vw); }
+.port-dialog .store-dialog-body p { margin: 0; line-height: 1.6; }
+.port-dialog .store-dialog-foot { justify-content: flex-end; }
 /* 强制重置弹窗：确认按钮贴右；关闭与升级弹窗一样用 × 图标，不再占一整枚「取消」 */
 .reset-dialog .store-dialog-foot { justify-content: flex-end; }
 .model-endpoint-close, .reset-close { width: 28px; height: 28px; padding: 0; border-color: transparent; background: transparent; display: inline-flex; align-items: center; justify-content: center; font-size: 17px; line-height: 1; }

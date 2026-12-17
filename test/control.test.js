@@ -102,6 +102,36 @@ test('console save button does not depend on form submission', () => {
   assert.match(ui, /\$\('settingsForm'\)\.addEventListener\('submit', saveSettings\)/);
 });
 
+// Magpie opens plugin pages in a sandboxed frame whose navigation to
+// 127.0.0.1 turns it into a cross-origin OOPIF on Windows; history.back()
+// then requests wails.localhost over the network and fails. The port button
+// must explain how to change controlPort in Magpie instead of navigating.
+test('port settings button explains the port in-page instead of going back', () => {
+  const html = fs.readFileSync(path.join(repoRoot, 'control/ui.html'), 'utf8');
+  const ui = fs.readFileSync(path.join(repoRoot, 'control/ui.js'), 'utf8');
+  assert.match(html, /<dialog id="portDialog" class="store-dialog store-confirm-dialog port-dialog">/);
+  for (const id of ['portDialogCurrent', 'portDialogEmbedded', 'portDialogStandalone', 'portDialogClose', 'portDialogOk']) {
+    assert.match(html, new RegExp(`id="${id}"`), `port dialog field: ${id}`);
+  }
+  assert.match(html, /controlPort/);
+  assert.doesNotMatch(ui, /history\.back\(\)\s*;/);
+  assert.match(ui, /\$\('back'\)\.addEventListener\('click'/);
+  assert.match(ui, /\$\('portDialog'\)/);
+  assert.match(ui, /\.showModal\(\)/);
+});
+
+// magpie web proxies the page's local service under the plugin page token
+// (/_magpie/plugin/<token>/_magpie/service/); API calls and the boot page's
+// navigation must follow that address when magpie.service is present.
+test('console boot and API paths support the proxied magpie.service address', () => {
+  const boot = fs.readFileSync(path.join(repoRoot, 'ui/console-page.js'), 'utf8');
+  assert.match(boot, /magpie\?\.service/);
+  assert.match(boot, /service \|\| `http:\/\/127\.0\.0\.1:\$\{port\}\/`/);
+  const ui = fs.readFileSync(path.join(repoRoot, 'control/ui.js'), 'utf8');
+  assert.match(ui, /\/_magpie\/service\//);
+  assert.match(ui, /fetch\(apiPath\(pathname\)/);
+});
+
 test('console overview groups its fields and shows the engine version', () => {
   const ui = fs.readFileSync(path.join(repoRoot, 'control/ui.js'), 'utf8');
   const html = fs.readFileSync(path.join(repoRoot, 'control/ui.html'), 'utf8');
@@ -135,11 +165,19 @@ test('control console serves a tokenised page and guards /api', async (t) => {
     if (previous === undefined) delete process.env.CURSOR_BRIDGE_HOME;
     else process.env.CURSOR_BRIDGE_HOME = previous;
   });
-  const {server, port} = await createControlServer({repoRoot, port: 0, log: () => {}});
+  const logs = [];
+  const {server, port} = await createControlServer({repoRoot, port: 0, log: (line) => logs.push(line)});
   t.after(() => new Promise((resolve) => server.close(resolve)));
 
-  const page = await request(port, {path: '/'});
+  const health = await request(port, {path: '/healthz'});
+  assert.equal(health.status, 200);
+  assert.deepEqual(JSON.parse(health.body), {ok: true, port});
+
+  const page = await request(port, {path: '/', headers: {'user-agent': 'Mozilla/5.0 Edg/159.0.4402.55'}});
   assert.equal(page.status, 200);
+  assert.ok(logs.some((line) => /console page requested/.test(line) && line.includes('Edg/159.0.4402.55')), 'console page access is logged with the UA');
+  assert.match(page.headers['content-security-policy'], /script-src 'self' http:\/\/127\.0\.0\.1:/);
+  assert.match(page.headers['content-security-policy'], /connect-src 'self' http:\/\/127\.0\.0\.1:/);
   assert.doesNotMatch(page.body, /__CONTROL_TOKEN__|__CONTROL_PORT__/);
   const token = page.body.match(/__BRIDGE_TOKEN__="([0-9a-f]{64})"/)?.[1];
   assert.ok(token, 'token is inlined into the page');

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.87（修复内嵌控制台「端口设置」白屏/返回失败，补充访问诊断）
+
+- **问题（issue #33 追加反馈）**：在 Magpie 内嵌控制台点击「端口设置」后页面空白/连接失败；在独立浏览器里打开控制台点它只会退回上一页。
+- **根因**：Magpie 用 `sandbox="allow-scripts"` 的 iframe 承载插件页，`ui/console-page.js` 让 iframe 从 `wails.localhost/_magpie/plugin/<token>/console.html` 跳到 `127.0.0.1:3580`。在 Windows 上该 iframe 变成跨源 OOPIF 后，控制台里的 `history.back()` 返回 `wails.localhost` 插件页的请求不再经过 Wails 资源处理器，而是走网络并报 `ERR_CONNECTION_REFUSED`；独立浏览器中则只是回到之前页面/新标签页，并不是端口设置页。
+- **修复**：控制台「端口设置」按钮移除 `history.back()`，改为页内 `<dialog>` 弹窗：显示当前控制端口（`127.0.0.1:<port>`），并说明在 Magpie → 插件选项或插件页的端口设置卡片中修改 `controlPort`；内嵌页与独立浏览器分别给出对应说明。弹窗支持关闭按钮、确认按钮与点击遮罩关闭。
+- **Magpie web 代理访问**：`package.json` 的 `magpie.page` 新增 `service: {port: 3580, option: "controlPort"}`；`ui/console-page.js` 优先使用 Magpie 注入的 `magpie.service`（`magpie web` 通过 Magpie 自身的服务代理访问控制台，跨机器浏览器可用），桌面窗口仍回退 `127.0.0.1`。`control/ui.js` 的 API 请求支持 `/_magpie/plugin/<token>/_magpie/service/` 前缀；控制台 HTML 的 CSP 补充 `'self'`，由 Magpie 的 `servePageService` 重写到代理地址（沙箱内的显式回环来源保留）。
+- **诊断**：
+  - 控制台 `GET /` 记录一行 `console page requested (<User-Agent>)`（WebView2 为 `Edg/...`，浏览器为 `Chrome/...`），写入 Magpie `app.log`（带 `plugin: [cursor-bridge-control]` 前缀），用于判断内嵌 iframe 是否真正请求到控制服务；
+  - 新增无需口令的 `GET /healthz`，返回 `{ok: true, port}`，便于确认控制服务可达。
+- **测试**：补充端口设置弹窗/无 `history.back()` 断言、`magpie.service` 与代理路径断言、`/healthz` 与访问日志/CSP 断言、manifest `magpie.page.service` 断言；全量 402 项（348 通过、54 项 Windows 用例跳过、0 失败）。另本机以 Chrome 模拟 Magpie 沙箱页与 `/_magpie/service/` 反向代理验证：独立浏览器弹窗显示 `embeddedHidden: true`、内嵌代理页完整渲染并经代理调用 `/api/status` 等接口。
+- **引擎**：保持 0.2.37 不变（`engineAssets` 继续指向 `v0.2.86` 的 `.gz` 资产，无需重新下载）。
+- 版本号升至 0.2.87。
+
 ## 0.2.86（修复 Grok Build 3.34.23/3.35.4 卡在「正在重新连接…」，升级引擎 0.2.37）
 
 - **修复（issue #32 / #33）**：Grok Build 3.34.23 / 3.35.4 在 HTTP/2 被禁用（控制台「请求协议」显示「HTTP/1.1 · 客户端设置」）时，会为 `AgentService/Run` 启用 `wss://api2.cursor.sh/agent/v1/run`（Agent WebSocket 传输）。桥接只实现 HTTP 传输，代理会把升级请求原样转发到 Cursor 官方，客户端拿不到本地 Magpie 模型响应，于是一直停在「正在重新连接…」。

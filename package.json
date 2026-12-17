@@ -1,6 +1,6 @@
 {
   "name": "magpie-agent-cursor-bridge",
-  "version": "0.2.86",
+  "version": "0.2.87",
   "type": "module",
   "description": "No Grok Build (Cursor) subscription needed — Magpie models inside Grok Build",
   "license": "MIT",
@@ -14,7 +14,11 @@
         "zh-TW": "Grok Build（Cursor）橋接控制台"
       },
       "file": "ui/console.html",
-      "icon": "ui/cursor.svg"
+      "icon": "ui/cursor.svg",
+      "service": {
+        "port": 3580,
+        "option": "controlPort"
+      }
     },
     "actions": [
       {

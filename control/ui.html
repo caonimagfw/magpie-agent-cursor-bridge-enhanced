@@ -657,6 +657,23 @@
   </div>
 </dialog>
 
+<dialog id="portDialog" class="store-dialog store-confirm-dialog port-dialog">
+  <div class="store-dialog-head">
+    <div class="store-dialog-title">
+      <strong>控制端口</strong>
+      <span class="hint" id="portDialogCurrent">当前控制端口 127.0.0.1:3580</span>
+    </div>
+    <button id="portDialogClose" class="ghost" type="button" aria-label="关闭" title="关闭">×</button>
+  </div>
+  <div class="store-dialog-body">
+    <p id="portDialogEmbedded">要修改控制端口，请回到 Magpie：在「插件」页找到 Grok Build（Cursor）· Magpie Bridge 的选项（或重新打开插件页的端口设置卡片），修改 <code>controlPort</code>；保存后约 2 秒控制服务自动切换端口，再点顶部「刷新页面」即可。</p>
+    <p id="portDialogStandalone">当前在独立浏览器中打开：请在 Magpie 的「Grok Build（Cursor）· Magpie Bridge」插件页或插件选项中修改 <code>controlPort</code>，保存后访问 <code>http://127.0.0.1:新端口/</code>。</p>
+  </div>
+  <div class="store-dialog-foot">
+    <button id="portDialogOk" class="primary" type="button">知道了</button>
+  </div>
+</dialog>
+
 <dialog id="updateDialog" class="update-dialog" tabindex="-1">
   <div class="update-head">
     <div class="update-heading">
