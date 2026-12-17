@@ -77,7 +77,7 @@ test('fresh machines generate distinct CAs without a BYOK install, database or t
 test('package metadata pins the engine version and asset plan',()=>{
  const integrity=JSON.parse(fs.readFileSync(path.join(source,'integrity.json'),'utf8'));
  assert.equal(integrity.version,version);
- assert.equal(integrity.engineVersion,'0.2.36');
+ assert.equal(integrity.engineVersion,'0.2.37');
  // Every platform was rebuilt for this release, so no per-platform pin remains.
  assert.equal(integrity.platformEngineVersions,undefined);
  for(const key of ['darwin-arm64','darwin-x64','win32-x64','linux-x64','linux-arm64']) {

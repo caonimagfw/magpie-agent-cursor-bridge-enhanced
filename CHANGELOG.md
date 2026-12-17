@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.86（修复 Grok Build 3.34.23/3.35.4 卡在「正在重新连接…」，升级引擎 0.2.37）
+
+- **修复（issue #32 / #33）**：Grok Build 3.34.23 / 3.35.4 在 HTTP/2 被禁用（控制台「请求协议」显示「HTTP/1.1 · 客户端设置」）时，会为 `AgentService/Run` 启用 `wss://api2.cursor.sh/agent/v1/run`（Agent WebSocket 传输）。桥接只实现 HTTP 传输，代理会把升级请求原样转发到 Cursor 官方，客户端拿不到本地 Magpie 模型响应，于是一直停在「正在重新连接…」。
+- **引擎 0.2.37**：本地与上游 `BootstrapStatsig` 都会把 `nal_websocket_client`（原名与 djb2 哈希键）置为 `false`，客户端回到 HTTP/1.1 `BidiAppend/RunSSE` 或 HTTP/2 `AgentService/Run`；同时代理对 cursor 主机的 `/agent/v1/run` WebSocket 升级返回 `426 Upgrade Required`，客户端识别后记住改走 HTTP，覆盖客户端缓存旧 gate 的情况。
+- **兼容范围**：Grok Build（Cursor）已实测范围扩展到 3.28.x–3.35.4（3.34.23 / 3.35.4 已适配）。
+- **临时规避（已在 0.2.85 可操作）**：控制台「可编辑参数 → 运行与引擎 → 请求协议选择」选「HTTP/2」，重启引擎后完全退出并重开 Grok Build。
+
 ## 0.2.85（引擎体积优化与压缩分发、控制台概览整理，引擎 0.2.36）
 
 - **引擎发布体积优化（引擎 0.2.36）**：引擎仓库根 `Cargo.toml` 新增 `[profile.release]`：`strip = "symbols"`、`lto = "thin"`、`codegen-units = 1`；保留 `panic = "unwind"` 与全部 8 种 tree-sitter 语法。五平台引擎体积（原始 → 新，括号内为 gzip 后下载大小）：
