@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.90（修复 checkpoint system 消息编码导致切回官方模型报错；issue #36）
+
+- **修复（issue #36）**：在 Magpie 会话中继续发送消息、切回官方模型或混用模型时，Cursor 报 `Invalid conversation message: System message content must be a string, got array`（`ERROR_CUSTOM_MESSAGE`）。
+  - **根因**：引擎 `server/src/cursor/checkpoint/messages/encode.rs` 的 `stable_messages()` 将系统提示词构造成 `ProjectedContent::Parts([Text])`，`wire_message()` 对所有角色统一调用 `wire_content()`，把 `Parts` 序列化为数组。Magpie 会话写入 Cursor checkpoint 的 system root 因此为 `{"role":"system","content":[{"type":"text",...}],"id":"system"}`；续聊走官方模型时，Cursor 官方后端通过 KV `GetBlob` 读取该 blob 并校验，要求 system `content` 必须是字符串，直接返回 `InvalidArgument`。
+  - **修复**：引擎 0.2.40 的 `wire_message()` 对 `Role::System` 走专用 `wire_system_content()`，要求单个文本 part 并输出 `Value::String`；`user` / `assistant` / `tool` 编码保持不变；`decode_text()` 本就兼容旧数组，已有 checkpoint 可正常读取。**受影响旧会话**：升级后先在会话中切换到任一 Magpie 模型发送一轮（如「继续」），引擎会重写字符串 system root，之后再切回官方模型即可正常继续；新建会话直接可用。
+  - **测试**：引擎新增 system root 字符串编码与解码往返、旧数组 system root 解码、system 非文本内容报错用例；`cargo test -p cursor-server`（跳过本机 CRLF 既有模板断言）与严格 clippy 通过。真机验证（Grok Build 3.35.4 Windows x64，隔离 profile）：旧 Magpie 会话（system blob 为数组）切官方 Auto 发送复现 `Invalid conversation message`；升级 0.2.40 后先用 Magpie 发送「继续」将 system blob 更新为字符串，再切官方 Auto 发送成功；新会话 Magpie → 官方 Auto 同样成功。
+- **引擎**：升级至 0.2.40（`engine-0.2.40`，commit `f59c285`），五平台引擎从该标签构建，`engineAssets` 指向 `v0.2.90` 的 `.gz` 资产。
+- **文档**：README 功能表与构建说明、`docs/plugin-usage.md` 版本号同步更新。
+- 版本号升至 0.2.90。
+
 ## 0.2.89（独立 Agents Window 的 Remote-SSH 经本机 Magpie 推理；issue #35）
 
 - **新增（独立 Agents Window Remote-SSH，issue #35）**：独立 Agents Window 连接 Remote-SSH 时，远端智能体主机在服务器上直接访问 Cursor API，且不读取 IDE 的 `cursorAgentHost.remoteInferenceRoute`，本地菜单选择 Magpie 模型会得到 `AI Model Not Found / Unknown model ID`。
