@@ -1,6 +1,6 @@
 # Grok Build（Cursor）· Magpie Bridge 插件使用教程
 
-> 适用版本：`0.2.88`。本文控制台截图来自真实实例；本地路径、PID、模型名与部分列表已脱敏或替换为示例数据。
+> 适用版本：`0.2.89`。本文控制台截图来自真实实例；本地路径、PID、模型名与部分列表已脱敏或替换为示例数据。
 
 ---
 
@@ -197,7 +197,7 @@ Bridge 会把 `group/<id>` 当作一个普通模型同步到 Grok Build 菜单�
 在 **Magpie → Plugins** 添加快捷安装地址（固定版本）：
 
 ```text
-github:<owner>/magpie-agent-cursor-bridge-enhanced#v0.2.88
+github:<owner>/magpie-agent-cursor-bridge-enhanced#v0.2.89
 ```
 
 完整地址见 README 顶部的安装地址，把末尾 tag 换成目标版本即可。
@@ -262,6 +262,16 @@ Bridge 控制台的入口有三个位置，打开的是同一个本机页面 `ht
 | 折叠卡片 | 模型显示名、数据库管理、日志与诊断；右侧文字与箭头对齐，展开后加载数据 |
 
 > 控制台只监听 `127.0.0.1`，每次启动生成随机口令；插件重载或升级后若提示「控制口令无效」，点「刷新页面」即可。
+
+### 5.3 独立 Agents Window 的 Remote-SSH
+
+控制台「Remote-SSH（独立 Agents Window）」卡片用于把独立 Agents Window 的 SSH 会话模型请求转回本机桥接（issue #35）：
+
+- 卡片会列出 `~/.ssh/config`（含 `Include`）和 Agents Window 历史中用过的 SSH 主机；默认全部关闭，逐个点「启用」。
+- 启用后后台为该主机启动 `ssh -N -R` 反向隧道（默认远端 `127.0.0.1:18672` → 本机桥接代理端口，可修改远端端口），并同步远端 `~/.magpie-cursor-bridge/ca.crt` 与 bash 登录 profile 的带标记代理环境；状态行会显示隧道 PID 与远端同步结果。
+- **首次启用或修改后，请完全退出并重开 Agents Window（或断开重连远程主机）**，再在 SSH 会话中选择带 `MAGPIE` 角标的模型使用。
+- 需要本机可无交互 SSH 登录远端（密钥/agent）；密码或 2FA 主机请按 [README 3.13 节](../README.md#313-独立-agents-window-的-remote-ssh-本机路由) 的手动方案配置。
+- 停用主机或卸载桥接时会尝试移除远端标记块与 CA；若远端暂时不可达，控制台/卸载输出会提示手工清理方法。
 
 ---
 
@@ -384,6 +394,7 @@ Bridge 控制台的入口有三个位置，打开的是同一个本机页面 `ht
 | 端口被占用 | 关闭重复的桥接实例；必要时在 Magpie 面板修改控制端口 |
 | 日志出现协议解码失败 | Grok Build 私有协议可能已变化；先运行分层自检，再升级桥接或回退 Grok Build |
 | Agents Window 报 `Model Not Available / Unknown model ID` | 展开「Cursor CLI 接管」，看「Agents Window」诊断：未注入则点「重新注入 Agents Window 环境」；`local-loop 未关闭` 则点「修复 local-loop」。之后**完全退出并重开 Grok Build**（macOS 用 Cmd+Q），仅重载窗口无效 |
+| 独立 Agents Window 连接 Remote-SSH 后选 Magpie 模型报 `Model Not Available / Unknown model ID` | 远端智能体主机在服务器上直连 Cursor API，不读取 IDE 的 `remoteInferenceRoute`；展开「Remote-SSH（独立 Agents Window）」卡片启用该主机并完全退出重开 Agents Window（或断开重连远程主机） |
 | 模型菜单没有某个模型 | 先查 Magpie Agent 可见范围，再查 Bridge「模型显示名」的菜单勾选与搜索条件 |
 | 开启「显示 Grok Build 官方模型」后仍只有 Magpie 模型 | Grok Build 未登录或官方目录请求失败时会回退本地目录；确认 Grok Build 已登录，并查看 `engine.log` 中的 upstream 日志 |
 | 官方模型与 Magpie 模型如何区分计费 | 无角标为 Grok Build 官方模型（按 Grok Build 订阅计费）；带 `MAGPIE` 角标为 Magpie 模型（按 Magpie 计费） |

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {spawnSync} from 'node:child_process';
 import {atomic,restoreProxy} from './lib/settings.js';
 import {paths,run,verifyPackageFiles,verifyEngine,initializeCertificate,stage,activate,stopJob,pruneReleases,removeWindowsAutostart,windowsAutostartLeft,deleteWindowsTask,acquireInstallerLock,releaseInstallerLock,repositorySlug,pluginRegistration} from './lib/install.js';
 import {ensureEngine,pruneEngineCache} from './lib/engine-assets.js';
@@ -11,6 +12,7 @@ import {installWindowsLaunchEntry,removeWindowsLaunchEntry} from './lib/windows-
 import {syncGrokConfig,removeGrokConfig} from './lib/grok-cli.js';
 import {removeOrca,reconcileOrca} from './lib/orca.js';
 import {read as readBridgeSettings} from './lib/bridge-settings.js';
+import {normalizeRemoteSsh, remoteRemoveScript, remoteScriptArgs} from './lib/remote-ssh.js';
 import platform from './lib/platform.js';
 const source=path.dirname(fileURLToPath(import.meta.url));
 const manifest=JSON.parse(fs.readFileSync(path.join(source,'package.json'),'utf8'));
@@ -40,6 +42,23 @@ try {
       if(command==='uninstall') {
         if(magpieReady) run(magpie,['cursor-bridge','default'],{optional:true});
         await stopJob(p,domain);restoreProxy(path.join(p.root,'settings-journal.json'));
+        // Remote-SSH profiles live on the user's servers; remove the bridge's
+        // guarded block and CA from each enabled host best-effort. Missing
+        // network/auth is reported but never blocks the local uninstall.
+        let remoteCleaned=0,remoteFailed=[];
+        try {
+          const remote=normalizeRemoteSsh(readBridgeSettings(p.root).remoteSsh);
+          if(remote.hosts.length) {
+            const ssh=platform.findExecutable(['ssh'],{plat:platform.platform,environment:process.env});
+            if(ssh) {
+              for(const host of remote.hosts) {
+                const result=spawnSync(ssh,remoteScriptArgs({host}),{input:remoteRemoveScript(),encoding:'utf8',timeout:10000,windowsHide:true});
+                if(result.status===0) remoteCleaned++; else remoteFailed.push(host);
+              }
+            } else remoteFailed=[...remote.hosts];
+          }
+        } catch { remoteFailed=['remote-ssh']; }
+        for(const name of ['remote-ssh.json','remote-ssh-request.json']) { try { fs.unlinkSync(path.join(p.root,name)); } catch { /* not present */ } }
         if(platform.IS_WIN) {
           removeWindowsAutostart(p);deleteWindowsTask(p);
           // Security software can keep the launcher open; deleting it is
@@ -74,7 +93,8 @@ try {
         const orca=removeOrca({root:p.root});
         const entry=removeEntry();
         const grok=removeGrokConfig({home:p.home});
-        console.log(`后台已卸载，Grok Build 代理已还原${wrapper.removed?'，Cursor CLI 包装器已移除':''}${hook.removed?'，Cursor 直接接管已关闭':''}${envHook.removed?'，Agents Window 代理环境注入已移除':''}${launchEntry?.restored?.length?'，Windows 开始菜单入口已恢复':''}${gateFix.removed?'，local-loop 覆盖已恢复':''}${orca.ok&&orca.removed?'，Orca 配置已清理':''}${entry.removed?(entry.reason==='missing-backup'?'，已删除 cursor-agent 包装器（官方备份缺失，请重新安装 CLI）':'，官方 cursor-agent 入口已恢复'):''}${grok.removed?'，grok 自定义模型配置已移除':''}。若从 Magpie 插件页安装，请同时移除该插件。证书、数据及恢复记录保留。`);
+        if(remoteFailed.length) console.warn(`警告：以下远端 SSH 主机的代理环境未能自动清理（${remoteFailed.join('、')}），请手动移除 ~/.magpie-cursor-bridge/ 与登录 profile 中的 magpie-cursor-bridge remote 标记块。`);
+        console.log(`后台已卸载，Grok Build 代理已还原${wrapper.removed?'，Cursor CLI 包装器已移除':''}${hook.removed?'，Cursor 直接接管已关闭':''}${envHook.removed?'，Agents Window 代理环境注入已移除':''}${launchEntry?.restored?.length?'，Windows 开始菜单入口已恢复':''}${gateFix.removed?'，local-loop 覆盖已恢复':''}${orca.ok&&orca.removed?'，Orca 配置已清理':''}${entry.removed?(entry.reason==='missing-backup'?'，已删除 cursor-agent 包装器（官方备份缺失，请重新安装 CLI）':'，官方 cursor-agent 入口已恢复'):''}${grok.removed?'，grok 自定义模型配置已移除':''}${remoteCleaned?`，已清理 ${remoteCleaned} 台远端 SSH 配置`:''}。若从 Magpie 插件页安装，请同时移除该插件。证书、数据及恢复记录保留。`);
       } else {
         // Validate the text payload first: a broken package must fail before a
         // multi-megabyte engine download. The engine itself is resolved from a

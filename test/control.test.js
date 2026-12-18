@@ -423,7 +423,7 @@ test('control settings validate and are written to the bridge root', async (t) =
   assert.equal(badAutoReview.status, 400);
   assert.match(badAutoReview.body, /必须指定模型/);
 
-  const expected = {runMode: 'lite', subagentMode: 'sync', orcaTakeover: 'off', grokTakeover: 'on', showOfficialModels: false, httpProtocol: 'auto', refreshSeconds: 20, gatewayGraceSeconds: 90, logLimitMB: 6, tracesRetentionDays: 14, sessionsRetentionDays: 30, modelNames: {'group/opus': 'Opus 4.5'}, modelOrder: ['group/sonnet', 'group/opus'], modelHidden: ['group/sonnet'], modelEndpoints: {'group/opus': 'chat'}, agentReview: {mode: 'official', model: '', budget: 'standard', instructions: ''}, autoReview: {mode: 'official', model: ''}};
+  const expected = {runMode: 'lite', subagentMode: 'sync', orcaTakeover: 'off', grokTakeover: 'on', showOfficialModels: false, httpProtocol: 'auto', refreshSeconds: 20, gatewayGraceSeconds: 90, logLimitMB: 6, tracesRetentionDays: 14, sessionsRetentionDays: 30, modelNames: {'group/opus': 'Opus 4.5'}, modelOrder: ['group/sonnet', 'group/opus'], modelHidden: ['group/sonnet'], modelEndpoints: {'group/opus': 'chat'}, agentReview: {mode: 'official', model: '', budget: 'standard', instructions: ''}, autoReview: {mode: 'official', model: ''}, remoteSsh: {hosts: [], port: 18672}};
   const good = await request(port, {method: 'POST', path: '/api/settings', headers, body: JSON.stringify(expected)});
   assert.equal(good.status, 200);
   assert.deepEqual(JSON.parse(good.body).settings, expected);
@@ -453,6 +453,72 @@ test('control settings validate and are written to the bridge root', async (t) =
   assert.equal(autoReview.status, 200);
   assert.deepEqual(JSON.parse(autoReview.body).settings.autoReview, {mode: 'magpie', model: 'group/opus'});
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).refreshSeconds, 25, 'unrelated settings survive an Auto-Review-only save');
+});
+
+test('remote ssh endpoints list hosts, save intent and request resync', async (t) => {
+  const home = fakeHome(t);
+  const previous = process.env.CURSOR_BRIDGE_HOME;
+  process.env.CURSOR_BRIDGE_HOME = home;
+  t.after(() => {
+    if (previous === undefined) delete process.env.CURSOR_BRIDGE_HOME;
+    else process.env.CURSOR_BRIDGE_HOME = previous;
+  });
+  fs.mkdirSync(path.join(home, '.ssh'), {recursive: true});
+  fs.writeFileSync(path.join(home, '.ssh', 'config'), 'Host gpu-box\n  HostName 10.0.0.9\n');
+  const logs = [];
+  const {server, port} = await createControlServer({repoRoot, port: 0, log: (line) => logs.push(line)});
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const page = await request(port, {path: '/'});
+  const token = page.body.match(/__BRIDGE_TOKEN__="([0-9a-f]{64})"/)[1];
+  const headers = {'x-magpiebridge-token': token, 'content-type': 'application/json'};
+
+  const initial = JSON.parse((await request(port, {path: '/api/remote-ssh', headers})).body);
+  assert.equal(initial.ok, true);
+  assert.deepEqual(initial.settings, {hosts: [], port: 18672});
+  assert.equal(initial.proxy, 'http://127.0.0.1:58160');
+  const host = initial.hosts.find((entry) => entry.name === 'gpu-box');
+  assert.ok(host, 'ssh config host is listed');
+  assert.equal(host.enabled, false);
+  assert.deepEqual(host.sources, ['ssh-config']);
+
+  const enabled = await request(port, {method: 'POST', path: '/api/remote-ssh', headers, body: JSON.stringify({action: 'enable', host: 'gpu-box'})});
+  assert.equal(enabled.status, 200);
+  assert.deepEqual(JSON.parse(enabled.body).settings.hosts, ['gpu-box']);
+  const afterEnable = JSON.parse((await request(port, {path: '/api/remote-ssh', headers})).body);
+  assert.equal(afterEnable.hosts.find((entry) => entry.name === 'gpu-box').enabled, true);
+
+  const badPort = await request(port, {method: 'POST', path: '/api/remote-ssh', headers, body: JSON.stringify({action: 'set-port', port: 80})});
+  assert.equal(badPort.status, 400);
+  const portSaved = await request(port, {method: 'POST', path: '/api/remote-ssh', headers, body: JSON.stringify({action: 'set-port', port: 18700})});
+  assert.equal(portSaved.status, 200);
+  assert.equal(JSON.parse(portSaved.body).settings.port, 18700);
+
+  const resync = await request(port, {method: 'POST', path: '/api/remote-ssh', headers, body: JSON.stringify({action: 'resync', host: 'gpu-box'})});
+  assert.equal(resync.status, 200);
+  const requestFile = path.join(paths(repoRoot).root, 'remote-ssh-request.json');
+  assert.deepEqual(JSON.parse(fs.readFileSync(requestFile, 'utf8')).action, 'resync');
+  assert.equal(JSON.parse(fs.readFileSync(requestFile, 'utf8')).host, 'gpu-box');
+
+  const badHost = await request(port, {method: 'POST', path: '/api/remote-ssh', headers, body: JSON.stringify({action: 'enable', host: '-bad'})});
+  assert.equal(badHost.status, 400);
+
+  const disabled = await request(port, {method: 'POST', path: '/api/remote-ssh', headers, body: JSON.stringify({action: 'disable', host: 'gpu-box'})});
+  assert.equal(disabled.status, 200);
+  assert.deepEqual(JSON.parse(disabled.body).settings.hosts, []);
+  const saved = JSON.parse(fs.readFileSync(paths(repoRoot).settings, 'utf8'));
+  assert.deepEqual(saved.remoteSsh, {hosts: [], port: 18700});
+  assert.ok(logs.some((line) => line.includes('remote ssh enable: gpu-box')));
+});
+
+test('console includes the remote-ssh card and polling hooks', () => {
+  const html = fs.readFileSync(path.join(repoRoot, 'control/ui.html'), 'utf8');
+  const ui = fs.readFileSync(path.join(repoRoot, 'control/ui.js'), 'utf8');
+  for (const id of ['remoteSshCard', 'remoteSshSummary', 'remoteSshHosts', 'remoteSshPort', 'saveRemoteSshPort', 'refreshRemoteSsh']) {
+    assert.match(html, new RegExp(`id="${id}"`), `remote ssh element: ${id}`);
+  }
+  assert.match(ui, /\/api\/remote-ssh/);
+  assert.match(ui, /loadRemoteSsh\(\)/);
+  assert.match(ui, /changeRemoteSsh\(/);
 });
 
 test('update check forces past the cache', async (t) => {

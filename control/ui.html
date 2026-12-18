@@ -230,6 +230,35 @@
     </div>
   </details>
 
+  <details id="remoteSshCard" class="card db-card">
+    <summary>
+      <span class="db-title"><h2>Remote-SSH（独立 Agents Window）</h2><span class="hint">远端主机经本机桥接使用 Magpie 模型</span></span>
+      <span class="hint db-state" id="remoteSshState">展开时检测</span>
+    </summary>
+    <div class="db-body">
+      <div class="settings settings-grouped cli-settings">
+        <div class="settings-group">
+          <div class="settings-group-head"><span>运行状态</span></div>
+          <div class="settings-row" id="remoteSshSummary"></div>
+        </div>
+        <div class="settings-group">
+          <div class="settings-group-head"><span>SSH 主机</span><span class="hint" id="remoteSshHostsHint">逐个启用；默认关闭</span></div>
+          <div class="remote-ssh-hosts" id="remoteSshHosts"></div>
+        </div>
+        <div class="settings-group">
+          <div class="settings-group-head"><span>远端端口</span></div>
+          <div class="settings-row cli-actions">
+            <span class="action-label">远端端口</span>
+            <input id="remoteSshPort" class="remote-ssh-port" type="number" min="1024" max="65535" step="1" autocomplete="off" aria-label="远端反向代理端口" />
+            <button id="saveRemoteSshPort" class="primary" type="button">保存端口</button>
+            <button id="refreshRemoteSsh" class="ghost link" type="button">刷新</button>
+          </div>
+        </div>
+      </div>
+      <span class="hint">独立 Agents Window 连接 Remote-SSH 时，远端智能体主机会在服务器上直接访问 Cursor API；启用主机后，桥接会在远端设置反向隧道（仅监听远端 127.0.0.1）和代理环境，把请求转回本机 Magpie。首次启用或修改后，请完全退出并重开 Agents Window（或断开重连远程主机）。需要本机可无交互 SSH 登录远端；密码/2FA 主机请参考 README 手动配置。</span>
+    </div>
+  </details>
+
   <details id="modelNamesCard" class="card model-names-card">
     <summary>
       <span class="model-names-title"><h2>模型显示名</h2><span class="hint">仅改 Grok Build 菜单显示，不改模型 ID、路由与计费</span></span>

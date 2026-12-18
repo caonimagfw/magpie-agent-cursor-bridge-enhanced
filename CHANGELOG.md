@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.89（独立 Agents Window 的 Remote-SSH 经本机 Magpie 推理；issue #35）
+
+- **新增（独立 Agents Window Remote-SSH，issue #35）**：独立 Agents Window 连接 Remote-SSH 时，远端智能体主机在服务器上直接访问 Cursor API，且不读取 IDE 的 `cursorAgentHost.remoteInferenceRoute`，本地菜单选择 Magpie 模型会得到 `AI Model Not Found / Unknown model ID`。
+  - 新增 `lib/remote-ssh.js`：从 `~/.ssh/config`（含 `Include`/通配 include）和 Agents Window 的 `molten/ssh-hosts.json` 发现 SSH 主机；为每台显式启用的主机维护独立的 `ssh -N -T -o BatchMode=yes -o ExitOnForwardFailure=yes -R 127.0.0.1:<远端端口>:127.0.0.1:<本机代理端口> -- <host>` 进程；本机代理端口变化时自动重建隧道，断开/停用时回收子进程。
+  - 通过本机 `ssh` 把桥接 CA 原子写入远端 `~/.magpie-cursor-bridge/ca.crt`，并在远端当前生效的 bash 登录 profile（`.bash_profile`/`.bash_login`/`.profile`，均不存在时创建 `.bash_profile`）维护 `# >>> magpie-cursor-bridge remote >>>` 标记块；块内先用 `/dev/tcp` 探测远端隧道端口，再导出 `HTTPS_PROXY`/`HTTP_PROXY`/`NODE_USE_ENV_PROXY`/`NODE_EXTRA_CA_CERTS`/`NO_PROXY`，桥接关闭时不影响官方模型直连（guard 使用 fd 9，不干扰 Molten 连接脚本依赖的 fd 3）；损坏的标记块会拒绝改写。
+  - `lib/bridge-settings.js` 新增 `remoteSsh: {hosts: [], port: 18672}`（默认关闭、端口 1024–65535 可配置）；supervisor 每轮以当前引擎代理 reconcile 隧道与远端同步；停用主机/卸载桥接时移除远端标记块与 CA（失败会在控制台/卸载输出提示，并清理本地状态）。
+  - 控制台新增「Remote-SSH（独立 Agents Window）」卡片：列出可配置主机、逐主机启用/停用/重新同步、显示隧道 PID/失败原因、远端同步状态与端口设置，并提示首次配置后完全退出重开 Agents Window。
+- **测试**：全量 413 项（359 通过、54 项按平台跳过、0 失败）；新增 `test/remote-ssh.test.js` 7 项（设置与主机发现、profile 安装/幂等/清理/损坏保护、隧道参数与状态机、失败重试、端口切换、resync、清理失败与重新启用），并补充控制台 `/api/remote-ssh` 接口与卡片断言。
+- **真机验证（Windows 10 + Grok Build 3.35.4 + Debian 12 SSH 测试容器）**：基线远端选 Magpie 模型发送消息报 `Unknown model ID: 668d440798377978`；使用 `lib/remote-ssh.js` 实际管理器建立隧道并同步远端 `.profile`/CA 后重连 Agents Window，发送 `hi` 经本机桥接完成（`engine.log`: `routing Cursor Run to BYOK provider`、`Run ended outcome=Completed`，界面收到回复）；停用后远端标记块、CA 目录与隧道均已清理；另以 headless Chrome 验证控制台卡片渲染与状态显示。
+- **文档**：README 新增「3.13 独立 Agents Window 的 Remote-SSH 本机路由」（含限制与手动/密码认证主机方案）、故障排查表；`docs/plugin-usage.md` 新增 5.3 节与常见问题条目。
+- **引擎**：保持 0.2.38 不变（`engineAssets` 继续指向 `v0.2.88` 的 `.gz` 资产，无需重新下载）。
+- 版本号升至 0.2.89。
+
 ## 0.2.88（Auto-Review 分类器接管，升级引擎 0.2.38；issue #34）
 
 - **新增（Auto-Review Run Mode，issue #34）**：此前桥接模型的目录项没有声明分类器支持，Grok Build（Cursor）的 Run Mode 无法启用「Auto-Review」，引擎也不处理 `aiserver.v1.AiService/ClassifyAgentAutoReview`。

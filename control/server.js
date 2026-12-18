@@ -20,6 +20,7 @@ import {cursorStorePaths, readStoreOverview, listWorkspaces, listComposers, read
 import {tailFile, redact, classify} from './diagnostics.js';
 import {runSelfTest} from './selftest.js';
 import platform from '../lib/platform.js';
+import {discoverSshHosts, readRemoteState, normalizeRemoteSsh, validRemoteHost, validRemotePort, DEFAULT_REMOTE_PORT} from '../lib/remote-ssh.js';
 
 // The control console is served from the Magpie plugin host. It runs the
 // same setup.command the user would type in a terminal, so the panel and
@@ -68,6 +69,8 @@ export function paths(repoRoot) {
     supervisorLog: path.join(root, 'supervisor.log'),
     supervisorError: path.join(root, 'supervisor-error.log'),
     diagnostics: path.join(root, 'data', 'diagnostics'),
+    remoteState: path.join(root, 'remote-ssh.json'),
+    remoteRequest: path.join(root, 'remote-ssh-request.json'),
     settings: settingsFile(root),
     setup: path.join(repoRoot, 'setup.command'),
     repo: repoRoot
@@ -975,6 +978,45 @@ export function createTtlCache({ttl = STATUS_CACHE_TTL, now = Date.now} = {}) {
     clear() {
       entries.clear();
     }
+  };
+}
+
+// Remote-SSH state combines the saved host list, the SSH hosts shown by the
+// IDE/Agents Window, and the supervisor's live tunnel/profile snapshot. The
+// console only reads here; enabling or resyncing writes settings or a request
+// file that the supervisor consumes on its next loop pass.
+export function remoteSshOverview(p) {
+  const settings = readBridgeSettings(p.root);
+  const remote = normalizeRemoteSsh(settings.remoteSsh);
+  const state = readRemoteState(p.root);
+  const runtime = readJson(p.status);
+  const map = new Map();
+  for (const entry of discoverSshHosts({home: p.home, plat: platform.platform, environment: process.env})) {
+    map.set(entry.name, {name: entry.name, sources: entry.sources, missing: false});
+  }
+  for (const host of remote.hosts) {
+    if (!map.has(host)) map.set(host, {name: host, sources: [], missing: true});
+  }
+  for (const host of Object.keys(state.hosts || {})) {
+    if (validRemoteHost(host) && !map.has(host)) map.set(host, {name: host, sources: [], missing: true});
+  }
+  const enabled = new Set(remote.hosts);
+  const hosts = [...map.values()].map((entry) => ({
+    name: entry.name,
+    sources: entry.sources,
+    missing: entry.missing,
+    enabled: enabled.has(entry.name),
+    state: state.hosts?.[entry.name] || null
+  })).sort((a, b) => (Number(b.enabled) - Number(a.enabled)) || a.name.localeCompare(b.name));
+  const ssh = platform.findExecutable(['ssh'], {plat: platform.platform, environment: process.env});
+  return {
+    ok: true,
+    settings: remote,
+    defaults: {port: DEFAULT_REMOTE_PORT},
+    hosts,
+    proxy: typeof runtime?.proxy === 'string' ? runtime.proxy : null,
+    ssh: {available: !!ssh, path: ssh || null},
+    stateUpdated: state.updated || null
   };
 }
 
@@ -1956,6 +1998,62 @@ export function createControlServer({
             const result = removeGrokConfig({home: p.home});
             log(`grok models restored: ${result.path}`);
             return sendGrokChange(res, 200, {ok: true, ...result});
+          }
+          return sendJson(res, 400, {ok: false, error: '未知操作'});
+        } catch (error) {
+          return sendJson(res, 400, {ok: false, error: String(error.message || error)});
+        }
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/remote-ssh') {
+        const p = paths(repoRoot);
+        return sendJson(res, 200, remoteSshOverview(p));
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/remote-ssh') {
+        const body = await readBody(req);
+        const p = paths(repoRoot);
+        try {
+          const action = body.action;
+          if (action === 'enable' || action === 'disable') {
+            if (!validRemoteHost(body.host)) return sendJson(res, 400, {ok: false, error: 'SSH 主机名格式无效'});
+            const job = settingsQueue.then(() => {
+              const current = readBridgeSettings(p.root);
+              const remote = normalizeRemoteSsh(current.remoteSsh);
+              const hosts = action === 'enable'
+                ? normalizeRemoteSsh({...remote, hosts: [...remote.hosts, body.host]}).hosts
+                : remote.hosts.filter((host) => host !== body.host);
+              const saved = writeBridgeSettings(p.root, {...current, remoteSsh: {...remote, hosts}});
+              overviewCache = {at: 0, data: null, pending: null};
+              log(`remote ssh ${action}: ${body.host}`);
+              return saved;
+            });
+            settingsQueue = job.then(() => {}, () => {});
+            const saved = await job;
+            return sendJson(res, 200, {ok: true, settings: normalizeRemoteSsh(saved.remoteSsh)});
+          }
+          if (action === 'set-port') {
+            const port = validRemotePort(body.port);
+            if (port === null) return sendJson(res, 400, {ok: false, error: '远端代理端口需为 1024–65535 的整数'});
+            const job = settingsQueue.then(() => {
+              const current = readBridgeSettings(p.root);
+              const remote = normalizeRemoteSsh(current.remoteSsh);
+              const saved = writeBridgeSettings(p.root, {...current, remoteSsh: {...remote, port}});
+              overviewCache = {at: 0, data: null, pending: null};
+              log(`remote ssh port: ${port}`);
+              return saved;
+            });
+            settingsQueue = job.then(() => {}, () => {});
+            const saved = await job;
+            return sendJson(res, 200, {ok: true, settings: normalizeRemoteSsh(saved.remoteSsh)});
+          }
+          if (action === 'resync') {
+            const host = body.host === '*' ? '*' : body.host;
+            if (host !== '*' && !validRemoteHost(host)) return sendJson(res, 400, {ok: false, error: 'SSH 主机名格式无效'});
+            fs.mkdirSync(p.root, {recursive: true, mode: 0o700});
+            atomic(p.remoteRequest, JSON.stringify({action: 'resync', host, at: new Date().toISOString()}));
+            log(`remote ssh resync requested: ${host}`);
+            return sendJson(res, 200, {ok: true, requested: host});
           }
           return sendJson(res, 400, {ok: false, error: '未知操作'});
         } catch (error) {

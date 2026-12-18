@@ -17,6 +17,7 @@ import {withLoopbackNoProxy} from './lib/engine-env.js';
 import {syncGrokConfig} from './lib/grok-cli.js';
 import {installWindowsLaunchEntry} from './lib/windows-launch.js';
 import {reconcileOrca} from './lib/orca.js';
+import {createRemoteSshManager} from './lib/remote-ssh.js';
 import {version} from './version.js';
 
 const packageDir=path.dirname(fileURLToPath(import.meta.url));
@@ -254,6 +255,15 @@ if(command==='status') {
   // not re-read http.proxy until it restarts.
   let preferredProxyPort='';
   try {const last=JSON.parse(fs.readFileSync(file('status.json'),'utf8'));const url=new URL(last.proxy);if(url.port) preferredProxyPort=url.port;} catch {}
+  const remoteSsh=createRemoteSshManager({
+    root,
+    home:homeDir(),
+    plat:platform.platform,
+    environment:process.env,
+    log:message=>console.log(`[bridge] ${message}`),
+    errorLog:message=>console.error(`[bridge] ${message}`),
+    manageExit:true
+  });
   const supervisor=createSupervisor({
     initialProxyPort:preferredProxyPort,
     readSettings:()=>readBridgeSettings(root),
@@ -309,6 +319,7 @@ if(command==='status') {
     }),
     onPrune:result=>atomic(file('retention.json'),JSON.stringify(result,null,2)),
     reconcileOrca:({takeover})=>applyOrcaTakeover(takeover),
+    reconcileRemoteSsh:state=>remoteSsh.reconcile(state),
     // The engine stays in follow-client mode so switching protocols never
     // restarts it; explicit choices are enforced through Cursor's settings
     // keys (and the relaunched daemon), not through GetServerConfig.
@@ -324,6 +335,7 @@ if(command==='status') {
   try {
     await supervisor.run();
   } finally {
+    remoteSsh.shutdown();
     lockHandle.release();
   }
 } else {throw new Error('usage: node bridge.js status|supervise|restore|retain');}

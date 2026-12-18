@@ -112,6 +112,7 @@ Rules:
   let pendingClean = null;
   let cleaning = false;
   let agentCli = {at: 0, data: null, loading: false};
+  let remoteSsh = {at: 0, data: null, loading: false};
   let grokCli = {at: 0, data: null, loading: false};
 
   function applyTheme() {
@@ -987,6 +988,7 @@ Rules:
       // but a slow `--version` probe must not delay the status render.
       loadAgentCli();
       loadGrokCli();
+      loadRemoteSsh();
     } catch (error) {
       if (!quiet) notice(`读取状态失败：${error.message}`, 'error');
       $('dot').dataset.state = 'error';
@@ -2736,6 +2738,201 @@ Rules:
       : (agent.oneShot ? `${agent.oneShot} --list-models` : '');
   }
 
+  // Remote-SSH hosts for the standalone Agents Window. The supervisor owns the
+  // ssh tunnel and remote profile sync; this panel only lists hosts and saves
+  // intent / one-shot resync requests.
+  function remoteSshHostView(host) {
+    const state = host.state || null;
+    if (!host.enabled) {
+      if (state?.cleanupError) return {text: `已停用 · 清理远端失败：${state.cleanupError}`, tone: 'warn'};
+      return {text: '未启用', tone: ''};
+    }
+    if (!state) return {text: '等待后台应用（数秒内开始配置）', tone: ''};
+    const parts = [];
+    let tone = 'ok';
+    switch (state.status) {
+      case 'running':
+        parts.push(state.pid ? `隧道运行中 · PID ${state.pid}` : '隧道运行中');
+        break;
+      case 'starting':
+        parts.push('正在连接远端隧道');
+        tone = '';
+        break;
+      case 'waiting':
+        parts.push('等待桥接连接');
+        tone = '';
+        break;
+      case 'error':
+        parts.push(`隧道失败：${state.tunnelError || '未知错误'}`);
+        tone = 'warn';
+        break;
+      default:
+        parts.push('隧道未运行');
+        tone = '';
+        break;
+    }
+    if (state.syncStatus === 'ok') parts.push('远端环境已同步');
+    else if (state.syncStatus === 'running') {
+      parts.push('正在同步远端环境');
+      if (tone === 'ok') tone = '';
+    } else if (state.syncStatus === 'error') {
+      parts.push(`远端同步失败：${state.syncError || '未知错误'}`);
+      tone = 'warn';
+    } else {
+      parts.push('等待同步远端环境');
+      if (tone === 'ok') tone = '';
+    }
+    if (state.cleanupError) {
+      parts.push(`清理失败：${state.cleanupError}`);
+      tone = 'warn';
+    }
+    return {text: parts.join(' · '), tone};
+  }
+
+  function remoteSshSourceLabel(host) {
+    const labels = [];
+    if (host.sources?.includes('ssh-config')) labels.push('SSH 配置');
+    if (host.sources?.includes('molten')) labels.push('Agents Window');
+    if (host.missing) labels.push('未在当前 SSH 配置中发现');
+    return labels.join(' / ');
+  }
+
+  function renderRemoteSsh(data) {
+    const settings = data.settings || {hosts: [], port: 18672};
+    const hosts = data.hosts || [];
+    const enabled = hosts.filter((host) => host.enabled);
+    const running = enabled.filter((host) => host.state?.status === 'running').length;
+    const synced = enabled.filter((host) => host.state?.syncStatus === 'ok').length;
+    $('remoteSshSummary').replaceChildren(
+      statusItem('SSH 客户端', data.ssh?.available ? '可用' : '未找到 ssh', {
+        tone: data.ssh?.available ? 'ok' : 'warn',
+        tip: data.ssh?.available
+          ? prettyPath(data.ssh.path || '')
+          : '桥接需要系统 ssh 客户端才能建立反向隧道和同步远端配置；请安装 OpenSSH。'
+      }),
+      statusItem('本机代理', data.proxy || '未连接', {
+        mono: true,
+        tone: data.proxy ? 'ok' : 'warn',
+        tip: '远端模型请求经反向隧道回到这个本机桥接代理。'
+      }),
+      statusItem('远端端口', String(settings.port), {
+        mono: true,
+        tip: '远端仅监听 127.0.0.1:<端口>，再转发到本机桥接代理；修改后会重新同步远端环境并重建隧道。'
+      }),
+      statusItem('主机', enabled.length ? `已启用 ${enabled.length} / ${hosts.length}` : `未启用（发现 ${hosts.length} 台）`, {
+        tone: enabled.length ? 'ok' : '',
+        tip: '只有显式启用的主机会建立隧道并写入远端 ~/.magpie-cursor-bridge/ca.crt 与带标记的 bash 登录 profile 块。'
+      }),
+      statusItem('隧道', enabled.length ? `${running} 运行 / ${enabled.length} 启用` : '未启用', {
+        tone: enabled.length && running === enabled.length ? 'ok' : (enabled.length ? 'warn' : ''),
+        tip: '每个启用主机对应一个独立的 ssh -N -R 进程；失败原因会显示在主机行。'
+      }),
+      statusItem('远端环境', enabled.length ? `${synced} 已同步 / ${enabled.length} 启用` : '未启用', {
+        tone: enabled.length && synced === enabled.length ? 'ok' : (enabled.length ? 'warn' : ''),
+        tip: '远端环境同步成功后，请完全退出并重开 Agents Window（或断开重连远程主机），远端 daemon 才会读取新环境。'
+      })
+    );
+    const portInput = $('remoteSshPort');
+    if (portInput && document.activeElement !== portInput) portInput.value = String(settings.port);
+    const list = $('remoteSshHosts');
+    if (!hosts.length) {
+      const empty = document.createElement('span');
+      empty.className = 'hint remote-ssh-empty';
+      empty.textContent = '未在 ~/.ssh/config 或 Agents Window 历史中发现 SSH 主机；请先在 Grok Build「远程机器 → 通过 SSH 连接」添加一次，或写入 ~/.ssh/config 后点「刷新」。';
+      list.replaceChildren(empty);
+    } else {
+      const rows = hosts.map((host) => {
+        const row = document.createElement('div');
+        row.className = 'remote-ssh-host';
+        const name = document.createElement('span');
+        name.className = 'remote-ssh-host-name';
+        name.textContent = host.name;
+        const view = remoteSshHostView(host);
+        const meta = document.createElement('span');
+        meta.className = 'remote-ssh-host-meta';
+        const source = remoteSshSourceLabel(host);
+        meta.textContent = `${source ? `${source} · ` : ''}${view.text}`;
+        if (view.tone === 'warn') meta.dataset.tone = 'warn';
+        const actions = document.createElement('span');
+        actions.className = 'remote-ssh-host-actions';
+        if (host.enabled) {
+          const resync = document.createElement('button');
+          resync.type = 'button';
+          resync.className = 'ghost link';
+          resync.textContent = '重新同步';
+          resync.addEventListener('click', () => changeRemoteSsh({action: 'resync', host: host.name}));
+          const disable = document.createElement('button');
+          disable.type = 'button';
+          disable.className = 'ghost';
+          disable.textContent = '停用';
+          disable.addEventListener('click', () => changeRemoteSsh({action: 'disable', host: host.name}));
+          actions.append(resync, disable);
+        } else {
+          const enable = document.createElement('button');
+          enable.type = 'button';
+          enable.className = 'primary';
+          enable.textContent = '启用';
+          enable.addEventListener('click', () => changeRemoteSsh({action: 'enable', host: host.name}));
+          actions.append(enable);
+        }
+        row.append(name, meta, actions);
+        return row;
+      });
+      list.replaceChildren(...rows);
+    }
+    $('remoteSshHostsHint').textContent = hosts.length
+      ? `发现 ${hosts.length} 台；逐个启用，默认关闭`
+      : '未发现 SSH 主机';
+    $('remoteSshState').textContent = !data.ssh?.available
+      ? '缺少 ssh'
+      : (enabled.length ? `已启用 ${enabled.length} 台` : (hosts.length ? '可启用' : '未发现主机'));
+  }
+
+  async function loadRemoteSsh({force = false} = {}) {
+    if (remoteSsh.loading) return;
+    const open = $('remoteSshCard')?.open;
+    if (!force && !open) return;
+    remoteSsh.loading = true;
+    try {
+      const data = await api('/api/remote-ssh');
+      remoteSsh = {at: Date.now(), data, loading: false};
+      renderRemoteSsh(data);
+    } catch (error) {
+      remoteSsh.loading = false;
+      if ($('remoteSshState')) $('remoteSshState').textContent = '读取失败';
+      if (force) notice(`读取 Remote-SSH 状态失败：${error.message}`, 'error');
+    }
+  }
+
+  async function changeRemoteSsh(payload) {
+    try {
+      await api('/api/remote-ssh', {method: 'POST', body: payload});
+      const messages = {
+        enable: '已启用 Remote-SSH 主机；桥接将在数秒内配置远端环境，完成后请完全退出并重开 Agents Window',
+        disable: '已停用 Remote-SSH 主机；后台将清理远端代理环境',
+        resync: '已请求重新同步远端环境；数秒内生效，之后请完全退出并重开 Agents Window',
+        'set-port': '远端端口已保存；桥接将重新同步远端环境并重建隧道，请重开 Agents Window'
+      };
+      notice(messages[payload.action] || '操作完成', 'ok');
+      await loadRemoteSsh({force: true});
+      // The supervisor applies settings on its next loop pass; refresh once
+      // more so the card shows the started tunnel/sync instead of "waiting".
+      setTimeout(() => { if ($('remoteSshCard')?.open) loadRemoteSsh({force: true}); }, 2800);
+    } catch (error) {
+      notice(`操作失败：${error.message}`, 'error');
+    }
+  }
+
+  async function saveRemoteSshPort() {
+    const raw = $('remoteSshPort').value.trim();
+    const port = Number(raw);
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+      notice('远端代理端口需为 1024–65535 的整数', 'error');
+      return;
+    }
+    await changeRemoteSsh({action: 'set-port', port});
+  }
+
   async function changeAgentCli(action) {
     const labels = {
       install: '包装器已安装',
@@ -3218,6 +3415,14 @@ Rules:
     $('agentCliOrcaInstall').addEventListener('click', () => changeAgentCli('orca-install'));
     $('agentCliOrcaRemove').addEventListener('click', () => changeAgentCli('orca-remove'));
     $('agentCliCopy').addEventListener('click', copyAgentCli);
+    $('remoteSshCard')?.addEventListener('toggle', () => {
+      if ($('remoteSshCard').open) loadRemoteSsh({force: true});
+    });
+    $('refreshRemoteSsh')?.addEventListener('click', () => loadRemoteSsh({force: true}));
+    $('saveRemoteSshPort')?.addEventListener('click', saveRemoteSshPort);
+    $('remoteSshPort')?.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') { event.preventDefault(); saveRemoteSshPort(); }
+    });
     $('agentTakeover').addEventListener('change', toggleAgentTakeover);
     $('diagCard').addEventListener('toggle', () => {
       if ($('diagCard').open && !$('diagOutput').dataset.loaded) {
