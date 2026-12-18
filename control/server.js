@@ -10,7 +10,7 @@ import {gatewayModels, magpieGatewayBase} from '../lib/config.js';
 import {atomic, restoreProxy} from '../lib/settings.js';
 import {cursorCompatibility, compareVersions} from '../lib/compatibility.js';
 import {cursorNetworkFor} from '../lib/cursor-network.js';
-import {agentStatus, installWrapper, removeWrapper, installShellHook, removeShellHook, installEnvHook, installEntry, removeEntry, agentsWindowStatus, fixAgentsWindowLocalLoop} from '../lib/cursor-agent.js';
+import {agentStatus, installWrapper, removeWrapper, installShellHook, removeShellHook, installEnvHook, installEntry, removeEntry, agentsWindowStatus, fixAgentsWindowLocalLoop, removeAgentEnv} from '../lib/cursor-agent.js';
 import {grokCliStatus, installGrokConfig, removeGrokConfig} from '../lib/grok-cli.js';
 import {installWindowsLaunchEntry, removeWindowsLaunchEntry, grokBuildVersionFor} from '../lib/windows-launch.js';
 import {orcaStatus, reconcileOrca} from '../lib/orca.js';
@@ -705,12 +705,18 @@ export async function stopBridge(repoRoot) {
       if (!result.ok) serviceErrors.push(`停止 systemd 服务失败：${result.error || result.stderr || result.stdout}`);
     }
   } else if (platform.serviceSupported && p.plist && fs.existsSync(p.plist)) {
-    const result = await run('/bin/launchctl', ['bootout', `gui/${process.getuid()}/${LABEL}`], {timeout: 15000});
+    // launchd sends SIGTERM and waits up to the plist's ExitTimeOut (20s)
+    // before SIGKILL; give bootout more room than that so its result reflects
+    // the supervisor's real exit instead of a client-side timeout.
+    const result = await run('/bin/launchctl', ['bootout', `gui/${process.getuid()}/${LABEL}`], {timeout: 25000});
     if (!result.ok) serviceErrors.push(`停止 launchd 服务失败：${result.error || result.stderr || result.stdout}`);
   }
   const targets = [];
   const supervisorPid = readPid(p.supervisorPid);
-  if (supervisorPid) targets.push({pid: supervisorPid, marker: 'bridge.js', graceMs: 10000, label: '监管进程'});
+  // The supervisor's graceful stop() can wait up to engineStopTimeoutMs (12s)
+  // for the engine before its finally block runs; a shorter grace here would
+  // SIGKILL it mid-teardown (see the injected-file cleanup below).
+  if (supervisorPid) targets.push({pid: supervisorPid, marker: 'bridge.js', graceMs: 20000, label: '监管进程'});
   const runtime = readJson(p.status);
   const enginePid = Number(runtime?.pid) || null;
   if (enginePid) targets.push({pid: enginePid, marker: 'cursor-magpie-bridge', graceMs: 5000, label: '引擎进程'});
@@ -723,6 +729,16 @@ export async function stopBridge(repoRoot) {
   // A service-manager error only explains a stop that actually left a recorded
   // process behind; otherwise it is noise from a service that was never loaded.
   if (serviceErrors.length && targets.some((target) => alive(target.pid))) failures.push(...serviceErrors);
+  if (failures.length === 0) {
+    // A supervisor killed before its finally block (SIGKILL after the grace
+    // window, crash, external kill) cannot clean up after itself. Remove the
+    // injected environment file and the Grok CLI model block explicitly so a
+    // stopped bridge never leaves the Agents Window hook pointing at a dead
+    // proxy port (issue #37). The shell rc hook itself stays: without
+    // agent-env it is a no-op, and the next start rewrites the file.
+    removeAgentEnv(p.root);
+    try { removeGrokConfig({home: p.home}); } catch { /* best effort; the supervisor hook already logs */ }
+  }
   return {stopped: failures.length === 0, failures};
 }
 
@@ -744,7 +760,7 @@ export function bridgeRunning(repoRoot) {
 // releases, backs up and clears the runtime state, then runs setup from
 // scratch. User parameters (bridge-settings.json) and the Magpie connection
 // (connection.json) are deliberately preserved; the database and logs too.
-const RESET_STATE_ENTRIES = ['status.json', 'effective.json', 'agent-env', 'settings-journal.json', 'supervisor.lock'];
+const RESET_STATE_ENTRIES = ['status.json', 'effective.json', 'agent-env', 'agent-env.cmd', 'settings-journal.json', 'supervisor.lock'];
 
 function resetStamp(date) {
   const pad = (n) => String(n).padStart(2, '0');
@@ -1845,12 +1861,18 @@ export function createControlServer({
               result = {ok: false, code: null, stdout: '', stderr: '', error: `后台未能完全停止：${stopped.failures.join('；')}`, stop: stopped};
             } else {
               const current = readJson(p.status) || {};
-              atomic(p.status, JSON.stringify({...current, state: 'stopped', updated: new Date().toISOString()}, null, 2));
+              // The stopped record must not keep advertising the dead proxy and
+              // engine pids: the overview reads these fields directly (#37).
+              const stoppedStatus = {...current, state: 'stopped', updated: new Date().toISOString()};
+              delete stoppedStatus.proxy;
+              delete stoppedStatus.pid;
+              delete stoppedStatus.backend;
+              atomic(p.status, JSON.stringify(stoppedStatus, null, 2));
               result = {
                 ok: true, code: 0, stderr: '', error: '',
-                stdout: restoreError
+                stdout: `${restoreError
                   ? `后台已停止；Cursor 代理设置未能还原（${restoreError}），请检查 settings.json 语法。`
-                  : '后台已停止，Grok Build 代理已还原。'
+                  : '后台已停止，Grok Build 代理已还原。'}已打开的 Grok Build 窗口需完全退出后重新打开，才能解除已注入的代理环境。`
               };
             }
           } else if (action === 'restart') {

@@ -1,6 +1,6 @@
 # Grok Build（Cursor）· Magpie Bridge 插件使用教程
 
-> 适用版本：`0.2.90`。本文控制台截图来自真实实例；本地路径、PID、模型名与部分列表已脱敏或替换为示例数据。
+> 适用版本：`0.2.91`。本文控制台截图来自真实实例；本地路径、PID、模型名与部分列表已脱敏或替换为示例数据。
 
 ---
 
@@ -197,7 +197,7 @@ Bridge 会把 `group/<id>` 当作一个普通模型同步到 Grok Build 菜单�
 在 **Magpie → Plugins** 添加快捷安装地址（固定版本）：
 
 ```text
-github:<owner>/magpie-agent-cursor-bridge-enhanced#v0.2.90
+github:<owner>/magpie-agent-cursor-bridge-enhanced#v0.2.91
 ```
 
 完整地址见 README 顶部的安装地址，把末尾 tag 换成目标版本即可。
@@ -391,6 +391,7 @@ Bridge 控制台的入口有三个位置，打开的是同一个本机页面 `ht
 | 安装或升级后是否要手动点「启动」 | 不需要：插件宿主会自动初始化并启动后台；自动初始化失败时控制台会显示原因，可点「启动」重试 |
 | 原生引擎「等待模型」 | 尚未配置供应商模型或尚未在 Magpie → Agents 选择模型；引擎已待机就绪，配置并连接模型后会自动同步，不是故障 |
 | 切回官方模型 / 混用模型继续对话报 `System message content must be a string, got array` | 旧版引擎写入的 checkpoint system 消息为数组，官方模型校验失败 | 升级 0.2.90 后在受影响会话先用任一 Magpie 模型发送一轮（如「继续」）刷新 checkpoint，再切回官方模型；新会话直接可用 |
+| 停止桥接后官方模型仍反复重连 | 0.2.90 及以前强杀 supervisor 时 `agent-env` 残留，`agents-window` 钩子继续注入旧代理端口 | 升级 0.2.91；临时删除 `agent-env` 后完全退出并重新打开 Grok Build |
 | 启动失败，日志提到证书 | 重新运行 `setup.command`；Windows 确认一次管理员授权，Linux 检查 `argv.json` / NSS |
 | 端口被占用 | 关闭重复的桥接实例；必要时在 Magpie 面板修改控制端口 |
 | 日志出现协议解码失败 | Grok Build 私有协议可能已变化；先运行分层自检，再升级桥接或回退 Grok Build |

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.91（修复停止桥接后残留代理注入导致官方模型反复重连；issue #37）
+
+- **修复（issue #37）**：macOS 上点击「停止」后控制台提示「后台已停止，Grok Build 代理已还原」、代理端口也无监听，但 `~/.zshrc` 的 `cursor-bridge agents-window` 段仍从残留的 `agent-env` 注入旧 `HTTPS_PROXY`；Grok Build 使用官方模型时持续 `connect ECONNREFUSED` 并反复重连。
+  - **根因**：`agent-env` 只在 supervisor 优雅退出的 `finally` 中删除（`update('stopped') → syncAgentEnv → removeAgentEnv`）。`stopBridge` 确认进程停止后没有显式清理；supervisor 的 `stop()` 等待引擎退出最长 12 秒，超过原 10 秒宽限（或停止发生在引擎启动等待中）时会被 `SIGKILL` 跳过 `finally`，而控制台仍报告已停止。同源的 `~/.grok/config.toml` 桥接模型块、以及控制台写 `stopped` 时残留的旧 `proxy`/`pid`/`backend` 字段也未处理。
+  - **修复**：
+    - `bridge.js`：`SIGTERM`/`SIGINT` 到达即同步删除 `agent-env` 并还原 Grok CLI 模型块，`stopping` 标志阻止后续状态发布重新写回；
+    - `control/server.js` `stopBridge`：确认全部进程停止后显式 `removeAgentEnv` + `removeGrokConfig`；监管进程宽限 10s→20s、macOS `launchctl bootout` 超时 15s→25s；
+    - 控制台「停止」：写 `stopped` 时清除 `proxy`/`pid`/`backend` 旧字段，成功提示追加「已打开的 Grok Build 窗口需完全退出后重新打开，才能解除已注入的代理环境」；
+    - `RESET_STATE_ENTRIES` 补 `agent-env.cmd`（Windows 强制重置）。
+  - 说明：`~/.zshrc` 的 `agents-window` 标记块保留（无 `agent-env` 时是空操作，下次启动自动恢复注入），用户原有 `HTTPS_PROXY` 不再被覆盖；临时处理可手动删除 `agent-env` 文件解除注入。
+  - **测试**：新增 3 项控制台用例（全停后清理 env 与 grok 块、存活进程保留 env、stop 动作清字段与提示）；全量 416 项（391 通过、25 项按平台跳过、0 失败）。隔离环境实测：`SIGTERM` 后 50ms 即被 `SIGKILL` 时 `agent-env` 已删除、grok 块已还原、`VSCODE_RESOLVING_ENVIRONMENT=1 zsh -lic "printenv HTTPS_PROXY"` 无输出。
+- **引擎**：保持 0.2.40 不变（`engineAssets` 继续指向 `v0.2.90` 的 `.gz` 资产）。
+- 版本号升至 0.2.91。
+
 ## 0.2.90（修复 checkpoint system 消息编码导致切回官方模型报错；issue #36）
 
 - **修复（issue #36）**：在 Magpie 会话中继续发送消息、切回官方模型或混用模型时，Cursor 报 `Invalid conversation message: System message content must be a string, got array`（`ERROR_CUSTOM_MESSAGE`）。

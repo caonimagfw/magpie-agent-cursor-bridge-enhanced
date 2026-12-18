@@ -25,13 +25,17 @@ const root=process.env.CURSOR_BRIDGE_ROOT||platform.current.paths().config;
 const settings=process.env.CURSOR_BRIDGE_SETTINGS||platform.current.cursorSettings();
 const file=name=>path.join(root,name);
 let lastStatus='';
+// Set as soon as a termination signal arrives, before the loop drains and the
+// engine is torn down. Every later status publish must also honour it so a
+// still-running start() cannot re-write the injected files after the signal.
+let stopping=false;
 // cursor-agent cannot read Cursor's settings.json, so its injection point is a
 // sourced environment file. Keeping it in lockstep with status.json means the
 // port is always current and a stopped/error bridge never leaves the CLI
 // pointing at a dead proxy.
 function syncAgentEnv(extra) {
   const proxy=typeof extra.proxy==='string'&&extra.proxy?extra.proxy:null;
-  if(!proxy) { removeAgentEnv(root); return; }
+  if(stopping||!proxy) { removeAgentEnv(root); return; }
   const caPath=file('data/ca/ca.crt');
   writeAgentEnv(root,{proxy,caPath:fs.existsSync(caPath)?caPath:null});
 }
@@ -70,7 +74,7 @@ function syncGrokCli(state) {
   // saved intent wins over both: a user who switched the takeover off must
   // stay off after a reconnect or a supervisor restart.
   let connection=null;
-  if(state==='connected') {
+  if(!stopping&&state==='connected') {
     try {connection=JSON.parse(connectionText());} catch { /* no live connection */ }
   }
   const home=process.env.CURSOR_BRIDGE_HOME||os.homedir();
@@ -331,7 +335,19 @@ if(command==='status') {
     wait,
     isEnding:()=>ending
   });
-  for(const signal of ['SIGTERM','SIGINT']) process.on(signal,()=>{ending=true;});
+  for(const signal of ['SIGTERM','SIGINT']) process.on(signal,()=>{
+    if(ending) return;
+    ending=true;
+    // Detach the injected files the moment the signal arrives instead of
+    // waiting for the finally block: tearing the engine down can take up to
+    // engineStopTimeoutMs (12s), longer than the console's stop grace window,
+    // and a SIGKILL in that window would leave the Agents Window hook pointing
+    // at a dead proxy port (issue #37). The removal is synchronous and every
+    // later publish skips re-writing while stopping.
+    stopping=true;
+    try { removeAgentEnv(root); } catch { /* best effort before shutdown */ }
+    try { syncGrokCli('stopped'); } catch { /* best effort before shutdown */ }
+  });
   try {
     await supervisor.run();
   } finally {

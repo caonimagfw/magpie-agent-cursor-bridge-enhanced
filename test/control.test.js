@@ -6,8 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import {execFileSync, spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {createControlServer, createTtlCache, paths, readConnection, resetBridge, parseBridgeProcesses, readUpdateState} from '../control/server.js';
-import {HOOK_BEGIN} from '../lib/cursor-agent.js';
+import {createControlServer, createTtlCache, paths, readConnection, resetBridge, parseBridgeProcesses, readUpdateState, stopBridge} from '../control/server.js';
+import {HOOK_BEGIN, envFileFor} from '../lib/cursor-agent.js';
+import {BLOCK_BEGIN, BLOCK_END} from '../lib/grok-cli.js';
 import platformModule from '../lib/platform.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -1239,4 +1240,100 @@ test('update worker records the installer exit code', async t => {
   assert.equal(code, 0);
   assert.equal(fs.readFileSync(exit, 'utf8').trim(), '0');
   assert.ok(fs.existsSync(log));
+});
+
+// The stop guard only signals pids whose command line carries the marker, so a
+// fake supervisor has to be launched from a file actually named bridge.js.
+function fakeSupervisor(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-stop-supervisor-'));
+  t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
+  const script = path.join(dir, 'bridge.js');
+  fs.writeFileSync(script, "process.on('SIGTERM', () => process.exit(0)); setInterval(() => {}, 1000);\n");
+  const child = spawn(process.execPath, [script, 'supervise'], {stdio: 'ignore'});
+  t.after(() => { try { child.kill('SIGKILL'); } catch { /* already gone */ } });
+  return child;
+}
+
+test('stopBridge removes the injected env and grok model block after a full stop', async (t) => {
+  const {home, p} = resetHome(t);
+  const previousGrokHome = process.env.GROK_HOME;
+  delete process.env.GROK_HOME;
+  t.after(() => {
+    if (previousGrokHome === undefined) delete process.env.GROK_HOME;
+    else process.env.GROK_HOME = previousGrokHome;
+  });
+  const supervisor = fakeSupervisor(t);
+  fs.mkdirSync(path.join(p.root, 'supervisor.lock'), {recursive: true});
+  fs.writeFileSync(path.join(p.root, 'supervisor.lock', 'pid'), String(supervisor.pid));
+  fs.writeFileSync(p.status, JSON.stringify({version: '9.9.9', state: 'connected', proxy: 'http://127.0.0.1:58160'}));
+  const envFile = envFileFor(p.root);
+  fs.writeFileSync(envFile, "export HTTPS_PROXY='http://127.0.0.1:58160'\n");
+  const grokConfig = path.join(home, '.grok', 'config.toml');
+  fs.mkdirSync(path.dirname(grokConfig), {recursive: true});
+  const userConfig = '[cli]\nchannel = "unified"\n';
+  fs.writeFileSync(grokConfig, `${userConfig}\n${BLOCK_BEGIN}\n[model."magpie-x"]\nmodel = "x"\n${BLOCK_END}\n`);
+
+  const result = await stopBridge(repoRoot);
+  assert.equal(result.stopped, true, JSON.stringify(result));
+  assert.equal(fs.existsSync(envFile), false, 'the injected env file is removed');
+  assert.equal(fs.readFileSync(grokConfig, 'utf8'), userConfig, 'the grok bridge block is removed and user settings kept');
+});
+
+test('stopBridge keeps the injected env when a recorded process survived the stop', async (t) => {
+  const {p} = resetHome(t);
+  // A process whose command line lacks the bridge.js marker: the stop guard
+  // refuses to signal it, so the stop reports a failure and the injected env
+  // stays because a live supervisor may still rewrite it.
+  const standIn = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {stdio: 'ignore'});
+  t.after(() => { try { standIn.kill('SIGKILL'); } catch { /* already gone */ } });
+  fs.mkdirSync(path.join(p.root, 'supervisor.lock'), {recursive: true});
+  fs.writeFileSync(path.join(p.root, 'supervisor.lock', 'pid'), String(standIn.pid));
+  fs.writeFileSync(p.status, JSON.stringify({version: '9.9.9', state: 'connected', proxy: 'http://127.0.0.1:58160'}));
+  const envFile = envFileFor(p.root);
+  fs.writeFileSync(envFile, "export HTTPS_PROXY='http://127.0.0.1:58160'\n");
+
+  const result = await stopBridge(repoRoot);
+  assert.equal(result.stopped, false);
+  assert.match(result.failures.join('；'), /监管进程未能终止/);
+  assert.ok(fs.existsSync(envFile), 'the injected env is kept while the process survives');
+});
+
+test('stop action clears runtime fields from status and hints at reopening Grok Build', async (t) => {
+  const home = fakeHome(t);
+  const previous = process.env.CURSOR_BRIDGE_HOME;
+  process.env.CURSOR_BRIDGE_HOME = home;
+  t.after(() => {
+    if (previous === undefined) delete process.env.CURSOR_BRIDGE_HOME;
+    else process.env.CURSOR_BRIDGE_HOME = previous;
+  });
+  const p = paths(repoRoot);
+  const supervisor = fakeSupervisor(t);
+  fs.mkdirSync(path.join(p.root, 'supervisor.lock'), {recursive: true});
+  fs.writeFileSync(path.join(p.root, 'supervisor.lock', 'pid'), String(supervisor.pid));
+  fs.writeFileSync(p.status, JSON.stringify({
+    version: '9.9.9', state: 'connected', model: 'group/opus', models: 4,
+    proxy: 'http://127.0.0.1:58160', backend: 'http://127.0.0.1:53902', pid: 99999999,
+    updated: '2026-01-01T00:00:01.000Z'
+  }));
+  const envFile = envFileFor(p.root);
+  fs.writeFileSync(envFile, "export HTTPS_PROXY='http://127.0.0.1:58160'\n");
+
+  const {server, port} = await createControlServer({repoRoot, port: 0, log: () => {}});
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const page = await request(port, {path: '/'});
+  const token = page.body.match(/__BRIDGE_TOKEN__="([0-9a-f]{64})"/)[1];
+  const headers = {'x-magpiebridge-token': token, 'content-type': 'application/json'};
+  const response = await request(port, {
+    method: 'POST', path: '/api/action', headers,
+    body: JSON.stringify({action: 'stop'})
+  });
+  const body = JSON.parse(response.body);
+  assert.equal(body.ok, true, response.body);
+  assert.match(body.stdout, /完全退出后重新打开/);
+  const status = JSON.parse(fs.readFileSync(p.status, 'utf8'));
+  assert.equal(status.state, 'stopped');
+  assert.equal(status.proxy, undefined);
+  assert.equal(status.pid, undefined);
+  assert.equal(status.backend, undefined);
+  assert.equal(fs.existsSync(envFile), false);
 });
