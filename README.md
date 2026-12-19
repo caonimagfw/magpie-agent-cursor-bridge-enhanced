@@ -79,6 +79,8 @@ Grok Build 的 Agent / Composer 默认只认自家订阅与官方后端。通过
 | 独立 Agents Window 的 Remote-SSH 经本机 Magpie 推理（反向隧道 + 远端环境同步） | ✅ 0.2.89 |
 | 修复 checkpoint system 消息编码为数组导致切回官方模型继续会话报 `System message content must be a string, got array`（旧会话先用 Magpie 发一轮刷新） | ✅ 0.2.90（引擎 0.2.40） |
 | 修复停止桥接后残留 `agent-env` 导致官方模型仍走旧代理端口、反复重连（issue #37） | ✅ 0.2.91 |
+| 修复新建 Chat 首轮 MCP 目录重复注入导致上下文瞬间占满（8,000 token 阈值走 Compact，`GetMcpTools → CallMcpTool` 按需取 schema 并从 `tools[]` 去重） | ✅ 0.2.92（引擎 0.2.41） |
+| 会话存储改为有界恢复缓存（默认模式 30 天保留 + 1 GiB 磁盘上限 + 只读 `composerHeaders` 优先回收已删会话 + `--gc-blobs` 引用回收；轻量模式新增 `memoryLimitMB`，默认 512 MB） | ✅ 0.2.93（引擎 0.2.41） |
 | 分层自检（代理 / 证书 / 网关 / 模型） | ✅ 0.2.27 |
 | 模型隐藏 / 搜索 / 单模型测试 | ✅ 0.2.27 |
 | 最近调用接口与错误视图 | ✅ 0.2.28 |
