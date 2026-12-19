@@ -79,7 +79,7 @@ if data.get('platformEngineVersions'):
     if not data['platformEngineVersions']: data.pop('platformEngineVersions')
 # Publish this platform as a release asset instead of a committed binary.
 assets=data.setdefault('engineAssets',{})
-assets.setdefault('baseUrl','https://github.com/kingchen95272025/magpie-agent-cursor-bridge-enhanced/releases/download')
+assets.setdefault('baseUrl','https://github.com/caonimagfw/cursor-byok-enhanced/releases/download')
 assets.setdefault('files',{})[f'linux-{arch}']={
     'release': f"v{data['version']}",
     'name': f"cursor-magpie-bridge-{engine_version}-linux-{arch}.gz",

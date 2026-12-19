@@ -35,7 +35,7 @@ if data.get('platformEngineVersions'):
 # The name carries engineVersion, so a later release that reuses this engine
 # keeps pointing at the same file.
 assets=data.setdefault('engineAssets',{})
-assets.setdefault('baseUrl','https://github.com/kingchen95272025/magpie-agent-cursor-bridge-enhanced/releases/download')
+assets.setdefault('baseUrl','https://github.com/caonimagfw/cursor-byok-enhanced/releases/download')
 assets.setdefault('files',{})['darwin-arm64']={
     'release': f"v{data['version']}",
     'name': f"cursor-magpie-bridge-{engine_version}-darwin-arm64.gz",
