@@ -110,7 +110,7 @@ test('a failing restore during shutdown still publishes stopped',async()=>{
 test('a valid connection starts the engine and publishes the proxy',async()=>{
   const h=harness({maxTicks:1});
   await h.supervisor.run();
-  assert.deepEqual(h.state.spawns,[{mode:'default',subagentMode:'async',showOfficialModels:false,preferredProxyPort:''}]);
+  assert.deepEqual(h.state.spawns,[{mode:'default',subagentMode:'async',showOfficialModels:false,memoryLimitMB:512,preferredProxyPort:''}]);
   const connected=h.state.publishes.find(entry=>entry.state==='connected');
   assert.ok(connected);
   assert.equal(connected.mode,'default');
@@ -121,7 +121,7 @@ test('a valid connection starts the engine and publishes the proxy',async()=>{
   // start() writes the proxy and the loop re-applies it every pass; the real
   // applyProxy() makes the second call a no-op, so only the value matters.
   assert.deepEqual([...new Set(h.state.proxies)],['http://127.0.0.1:58160']);
-  assert.deepEqual(h.state.effective,[{models:[{id:'m'}]}]);
+  assert.deepEqual(h.state.effective,[{models:[{id:'m'}],memoryLimitMB:512,tracesRetentionDays:0}]);
 });
 
 test('an inactive connection never starts the engine',async()=>{
@@ -149,7 +149,7 @@ test('a standby connection with no models starts the engine and publishes standb
   assert.equal(standby.model,null);
   assert.equal(standby.proxy,'http://127.0.0.1:58160');
   assert.equal(standby.pid,4242);
-  assert.deepEqual(h.state.effective,[{enabled:true,gateway:'http://127.0.0.1:3425/v1',key:'test-only',model:'',models:[]}]);
+  assert.deepEqual(h.state.effective,[{enabled:true,gateway:'http://127.0.0.1:3425/v1',key:'test-only',model:'',models:[],memoryLimitMB:512,tracesRetentionDays:0}]);
   assert.equal(h.state.publishes.some(entry=>entry.state==='connected'),false);
 });
 
