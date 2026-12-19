@@ -17,7 +17,7 @@
   - `Store::gc_unreferenced_blobs` 分批标记清除（根引用包含 trace 产物、存活消息图片 `image.blob_id` 与宽限期内 blob，先删 `blob_edges` 再删 `blobs`）；
   - 轻量模式 `Store::enforce_lite_memory_limit` 按 `memoryLimitMB` 回收空闲会话、过期诊断与无引用 blob，并在空闲页过多时压缩内存库。
   - 补齐 `server/tests/cache_lifecycle.rs` 与单元回归用例源码（本地未编译/未运行）。
-- **引擎**：`integrity.json` 仍固定 `engine-0.2.40`，待 `engine-0.2.41` 发布并重建五平台资产后同步固定。
+- **引擎**：`integrity.json` 已同步固定 `engine-0.2.41`（`37e821fc25bdf3e509196fa1319524ae7585f84f`）及五平台资产摘要，直连引擎 Release。
 - 版本号升至 0.2.93。
 
 ## 0.2.92（修复新建 Chat 首轮 MCP 目录重复注入导致上下文瞬间占满）
@@ -26,7 +26,7 @@
 - **引擎修复（`cursor-byok-enhanced` engine-0.2.41，源码在引擎仓库）**：
   - 根运行与子代理统一使用 8,000 token 阈值，大目录走 Compact，由模型经 `GetMcpTools → CallMcpTool` 按需取 schema；
   - 已由元工具目录覆盖的 MCP 工具按 (name, provider_identifier, tool_name) 完整身份从 `tools[]` 去重，路由映射不变；Full 渲染且描述符缺 schema 时保留直调定义。
-- **引擎**：待引擎标签 `engine-0.2.41` 发布并重建五平台后，同步 `scripts/build-native*.sh`、CI 固定提交与 `integrity.json` 的 `engineVersion`/摘要；在此之前插件仍固定 `engine-0.2.40`，该修复尚未生效。
+- **引擎**：已同步 `scripts/build-native*.sh`、CI 固定提交与 `integrity.json` 至 `engine-0.2.41`（`37e821fc25bdf3e509196fa1319524ae7585f84f`）及五平台资产摘要。
 - 版本号升至 0.2.92。
 
 ## 0.2.91（修复停止桥接后残留代理注入导致官方模型反复重连；issue #37）
