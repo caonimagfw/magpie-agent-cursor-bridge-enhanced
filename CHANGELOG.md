@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.94（适配便携版 Magpie 数据目录；修复非市场手动安装出现重复插件）
+
+- **便携版 Magpie 数据目录发现**：
+  - `lib/platform.js` 的 `magpieConfigDirFor()` 扩展目录发现顺序：优先读取 `MAGPIE_DATA_DIR` / `MAGPIE_CONFIG_DIR`，其次沿插件路径与运行目录上溯查找包含 `gateway.json` 或 `plugins.json` 的便携数据目录（例如 Windows 便携版的 `D:\Magpie\data`），最后回退到平台标准目录并按文件存在性优选；不做默认端口兜底，找不到 `gateway.json` 时保持原有「Magpie 网关未运行，请先打开 Magpie」提示。
+  - `control/host.js`、`control/server.js`、`install.js`、`bridge.js` 全链路透传目录线索，并将已识别的 `magpieDir` 记录到 `installation.json`，确保后台监视器与控制面板都能定位到便携版数据目录。
+- **修复非插件市场手动安装显示两个插件**：
+  - `install.js` 直接读取 `path.join(magpieDir, 'plugins.json')` 与 `path.join(magpieDir, 'plugins', 'node_modules', manifest.name)`，不再假设数据目录名以 `/magpie` 结尾。
+  - `lib/install.js` 的 `pluginRegistration()` 新增对完整 GitHub URL、`git+https://`、`owner/repo#ref`、`file://`、Windows 大小写/软链路径及同包名本地目录的识别。
+  - 由已加载的插件宿主（`control/server.js`）触发的自动初始化/启动不再额外调用 `magpie plugin add` 写入第二份本地副本。
+- 版本号升至 0.2.94（底层引擎保持 `engine-0.2.41`）。
+
 ## 0.2.93（会话存储改为有界恢复缓存；轻量模式新增内存上限）
 
 - **定位调整**：Cursor 负责保存长期会话，Bridge 只保留运行状态与有界恢复缓存，避免 `bridge.db` 与轻量模式内存库无限增长。

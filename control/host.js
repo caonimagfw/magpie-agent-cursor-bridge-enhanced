@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createControlServer, maybeAutoSetup} from './server.js';
@@ -27,12 +28,14 @@ function sourceRoot() {
 }
 const repoRoot = sourceRoot();
 
+const magpieHints = () => [pluginRoot, repoRoot, process.cwd()];
+
 // The port poll runs every two seconds; re-parsing plugins.json each time is
 // wasted work, so cache the resolved entry until the file identity changes.
 let pluginEntryCache = {signature: '', value: null};
 function pluginEntry() {
   try {
-    const file = path.join(platform.current.magpieConfigDir(), 'plugins.json');
+    const file = path.join(platform.current.magpieConfigDir(os.homedir(), {hints: magpieHints()}), 'plugins.json');
     const info = fs.statSync(file);
     const signature = `${info.mtimeMs}:${info.size}:${info.ino}`;
     if (pluginEntryCache.signature === signature) return pluginEntryCache.value;
@@ -70,7 +73,7 @@ async function ensure(log) {
   binding = true;
   const port = desired;
   try {
-    const started = await createControlServer({repoRoot, port, log});
+    const started = await createControlServer({repoRoot, pluginRoot, port, log});
     if (stopped || port !== desired) {
       await new Promise((resolve) => started.server.close(resolve));
       return;
@@ -118,7 +121,7 @@ export default {
     // guards against repeated attempts while the host reloads.
     if (!autoSetupStarted) {
       autoSetupStarted = true;
-      maybeAutoSetup(repoRoot, {log}).catch((error) => log(`auto setup failed: ${error?.message || error}`));
+      maybeAutoSetup(repoRoot, {log, pluginRoot}).catch((error) => log(`auto setup failed: ${error?.message || error}`));
     }
     process.once('exit', () => {
       stopped = true;

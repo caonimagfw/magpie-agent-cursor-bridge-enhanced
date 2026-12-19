@@ -102,6 +102,12 @@ function connectionText() {
 }
 const MAGPIE_FALLBACK_GATEWAY='http://127.0.0.1:3425';
 const homeDir=()=>process.env.CURSOR_BRIDGE_HOME||os.homedir();
+function magpieHints() {
+  try {
+    const installation=JSON.parse(fs.readFileSync(file('installation.json'),'utf8'));
+    return [installation?.magpieDir,installation?.source].filter(Boolean);
+  } catch { return []; }
+}
 // Cached "Magpie has no provider models yet" probe. A fresh install has no
 // connection.json and no catalogue; that is the standby state where the engine
 // still starts and waits for models, instead of treating the bridge as
@@ -111,7 +117,7 @@ let catalogueProbe={at:0,value:null};
 async function magpieHasNoModels() {
   const now=Date.now();
   if(catalogueProbe.value!==null&&now-catalogueProbe.at<5000) return catalogueProbe.value;
-  const base=magpieGatewayBase(platform.current.magpieConfigDir(homeDir()));
+  const base=magpieGatewayBase(platform.current.magpieConfigDir(homeDir(),{hints:magpieHints()}));
   if(!base) return catalogueProbe.value??false;
   try {
     const response=await fetch(`${base}/v1/models`,{signal:AbortSignal.timeout(3000),redirect:'error'});
@@ -128,7 +134,7 @@ async function magpieHasNoModels() {
   }
 }
 function magpieGatewayV1() {
-  const base=magpieGatewayBase(platform.current.magpieConfigDir(homeDir()))||MAGPIE_FALLBACK_GATEWAY;
+  const base=magpieGatewayBase(platform.current.magpieConfigDir(homeDir(),{hints:magpieHints()}))||MAGPIE_FALLBACK_GATEWAY;
   return `${base}/v1`;
 }
 async function readConnection() {

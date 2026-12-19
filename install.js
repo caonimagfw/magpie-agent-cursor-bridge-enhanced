@@ -106,25 +106,25 @@ try {
         // Copy the runtime locally so Magpie cache cleanup cannot break the LaunchAgent.
         const release=stage(source,p,manifest.version,process.execPath,engine.path);
         // A package installed by Magpie is already registered; ZIP installs register a stable local descriptor.
-        // magpieConfigDir() already ends in /magpie; the plugin registry lives
-        // beside it as <config-home>/magpie/plugins.json.
-        const configHome=path.dirname(platform.current.magpieConfigDir(p.home));
-        const packagePath=path.join(configHome,'magpie/plugins/node_modules',manifest.name);
+        const magpieDir=platform.current.magpieConfigDir(p.home,{hints:[source,process.cwd()]});
+        const packagePath=path.join(magpieDir,'plugins','node_modules',manifest.name);
         // Magpie also registers a plugin by its local path (this repository), so
         // a missing npm-style copy does not mean the descriptor is unregistered.
-        let registered=fs.existsSync(packagePath)&&fs.realpathSync(packagePath)===fs.realpathSync(source);
+        let registered=process.env.CURSOR_BRIDGE_HOST_LOADED==='1'
+          ||(fs.existsSync(packagePath)&&fs.realpathSync(packagePath)===fs.realpathSync(source));
         let duplicates=[];
         try {
-          const list=JSON.parse(fs.readFileSync(path.join(configHome,'magpie/plugins.json'),'utf8')).plugins||[];
+          const list=JSON.parse(fs.readFileSync(path.join(magpieDir,'plugins.json'),'utf8')).plugins||[];
           const slug=repositorySlug(manifest);
           const registrations=list.map(entry=>pluginRegistration(entry?.spec,{manifest,source,target:p.target,slug}));
           const ours=registrations.filter(registration=>registration.path||registration.github||registration.npm);
           duplicates=ours;
-          // A GitHub or npm registration is the same plugin; adding the stable
-          // local copy beside it would load the agent twice and conflict.
-          // A target-only entry is the stable copy itself and still needs the
-          // refresh/copy below, so it does not count as registered here.
-          registered=registered||ours.some(registration=>registration.source||registration.github||registration.npm);
+          // A GitHub, npm, or manual local registration is the same plugin;
+          // adding the stable local copy beside it would load the agent twice
+          // and conflict. A target-only entry is the stable copy itself and
+          // still needs the refresh/copy below, so it does not count as
+          // registered here.
+          registered=registered||ours.some(registration=>registration.source||registration.otherPath||registration.github||registration.npm);
         } catch { /* no plugins.json yet */ }
         // A leftover registration of the stable copy beside a live source
         // registration loads the plugin twice: both control hosts fight over
@@ -155,7 +155,8 @@ try {
         // The staged release owns its engine copy; older cached downloads are
         // dead weight once activation succeeded.
         pruneEngineCache(p,engine.path);
-        atomic(path.join(p.root,'installation.json'),JSON.stringify({version:manifest.version,release,source,installed:new Date().toISOString()},null,2));
+        const knownMagpieDir=(fs.existsSync(path.join(magpieDir,'gateway.json'))||fs.existsSync(path.join(magpieDir,'plugins.json')))?magpieDir:undefined;
+        atomic(path.join(p.root,'installation.json'),JSON.stringify({version:manifest.version,release,source,...(knownMagpieDir?{magpieDir:knownMagpieDir}:{}),installed:new Date().toISOString()},null,2));
         // The wrapper is cheap and idempotent, and it is what lets the CLI use
         // the same models. A missing cursor-agent is not an install failure: the
         // wrapper simply forwards to it once the user installs the CLI.

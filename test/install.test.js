@@ -769,10 +769,24 @@ test('plugin registration recognises GitHub and npm specs as the same package',(
  const base={manifest,slug,source:'/src/pkg',target:'/share/pkg'};
  assert.equal(pluginRegistration('github:kingchen95272025/magpie-agent-cursor-bridge-enhanced',base).github,true);
  assert.equal(pluginRegistration('github:kingchen95272025/magpie-agent-cursor-bridge-enhanced#v0.2.70',base).github,true);
+ assert.equal(pluginRegistration('https://github.com/kingchen95272025/magpie-agent-cursor-bridge-enhanced#v0.2.94',base).github,true);
+ assert.equal(pluginRegistration('git+https://github.com/kingchen95272025/magpie-agent-cursor-bridge-enhanced.git',base).github,true);
+ assert.equal(pluginRegistration('kingchen95272025/magpie-agent-cursor-bridge-enhanced#v0.2.94',base).github,true);
  assert.equal(pluginRegistration('github:other/repo',base).github,false);
  assert.equal(pluginRegistration('magpie-agent-cursor-bridge@0.2.70',base).npm,true);
  assert.equal(pluginRegistration('magpie-agent-cursor-bridge',base).npm,true);
  assert.equal(pluginRegistration('/src/pkg',base).source,true);
+ assert.equal(pluginRegistration('file:///src/pkg',base).source,true);
  assert.equal(pluginRegistration('/share/pkg',base).target,true);
  assert.equal(pluginRegistration('github:kingchen95272025/magpie-agent-cursor-bridge-enhanced',base).path,false);
+
+ const otherDir=fs.mkdtempSync(path.join(os.tmpdir(),'magpie-manual-plugin-'));
+ try {
+   fs.writeFileSync(path.join(otherDir,'package.json'),JSON.stringify({name:'magpie-agent-cursor-bridge'}));
+   const matched=pluginRegistration(otherDir,base);
+   assert.equal(matched.otherPath,true);
+   assert.equal(matched.path,true);
+ } finally {
+   fs.rmSync(otherDir,{recursive:true,force:true});
+ }
 });

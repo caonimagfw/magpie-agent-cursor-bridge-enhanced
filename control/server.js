@@ -231,12 +231,17 @@ function safeConnection(repoRoot) {
 // so a fresh install never looks like a broken one: pick a model here and the
 // supervisor starts the engine on its own. Magpie publishes its local gateway
 // address in gateway.json and serves /v1/models without auth on loopback.
-function gatewayBase(home) {
-  return magpieGatewayBase(platform.current.magpieConfigDir(home));
+function magpieHintsFor(p, extra = []) {
+  const installation = readJson(p.installation);
+  return [...extra, p.repo, installation?.magpieDir, installation?.source, process.cwd()].filter(Boolean);
 }
 
-export async function magpieCatalogue(home) {
-  const base = gatewayBase(home);
+function gatewayBase(home, hints = []) {
+  return magpieGatewayBase(platform.current.magpieConfigDir(home, {hints}));
+}
+
+export async function magpieCatalogue(home, hints = []) {
+  const base = gatewayBase(home, hints);
   if (!base) throw new Error('Magpie 网关未运行，请先打开 Magpie');
   let response;
   try {
@@ -280,9 +285,9 @@ async function connectedModelIds(p) {
 
 // A single model check from the model table. The catalogue is refreshed first
 // so a removed or renamed model is rejected before spending a request.
-async function runModelTest(repoRoot, model) {
+async function runModelTest(repoRoot, model, pluginRoot = null) {
   const p = paths(repoRoot);
-  const catalogue = await magpieCatalogue(p.home);
+  const catalogue = await magpieCatalogue(p.home, magpieHintsFor(p, [pluginRoot]));
   if (!catalogue.some((entry) => entry.id === model)) throw new Error('该模型已不在 Magpie 目录中，请刷新后重试');
   const connection = readConnection(p.connections);
   if (!connection?.key || !connection?.gateway) throw new Error('尚未连接 Magpie 模型');
@@ -484,7 +489,7 @@ function installerCommand(repoRoot, action) {
   return {command: process.execPath, args: [path.join(repoRoot, 'install.js'), action]};
 }
 
-export function runSetup(repoRoot) {
+export function runSetup(repoRoot, {pluginRoot = null} = {}) {
   if (!platform.serviceSupported) {
     return Promise.resolve({ok: false, code: null, stdout: '', stderr: '', error: `当前平台（${platform.platform}）暂不支持自动安装后台服务`});
   }
@@ -492,10 +497,17 @@ export function runSetup(repoRoot) {
   if (!fs.existsSync(args[0])) {
     return Promise.resolve({ok: false, code: null, stdout: '', stderr: '', error: `找不到 ${args[0]}`});
   }
+  const p = paths(repoRoot);
+  const magpieDir = platform.current.magpieConfigDir(p.home, {hints: magpieHintsFor(p, [pluginRoot])});
+  const detectedMagpieDir = !process.env.MAGPIE_DATA_DIR && (fs.existsSync(path.join(magpieDir, 'gateway.json')) || fs.existsSync(path.join(magpieDir, 'plugins.json')))
+    ? {MAGPIE_DATA_DIR: magpieDir}
+    : {};
   return new Promise((resolve) => {
     const child = spawn(command, args, {
       cwd: repoRoot,
-      env: {...process.env, TERM: 'dumb'},
+      // Setup launched from the loaded control host means the plugin is already
+      // registered in Magpie; avoid adding a duplicate local copy.
+      env: {...process.env, ...detectedMagpieDir, CURSOR_BRIDGE_HOST_LOADED: '1', TERM: 'dumb'},
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true
     });
@@ -509,7 +521,7 @@ export function runSetup(repoRoot) {
 // informed and stops host reloads or a second panel from starting another
 // installer for the same version; a failed attempt is reported once instead of
 // retrying in a loop (the user can still press 启动 to retry).
-export function maybeAutoSetup(repoRoot, {log = console.log, setup = runSetup, alive: isAlive = alive, now = Date.now} = {}) {
+export function maybeAutoSetup(repoRoot, {log = console.log, setup = runSetup, alive: isAlive = alive, now = Date.now, pluginRoot = null} = {}) {
   if (!platform.serviceSupported) return Promise.resolve({state: 'skipped', reason: 'unsupported'});
   const p = paths(repoRoot);
   const installation = readJson(p.installation);
@@ -525,7 +537,7 @@ export function maybeAutoSetup(repoRoot, {log = console.log, setup = runSetup, a
   try { atomic(p.autoSetup, JSON.stringify(entry, null, 2)); } catch (error) { log(`auto setup state write failed: ${error.message}`); }
   log(`auto setup: installing v${version}`);
   return Promise.resolve()
-    .then(() => setup(repoRoot))
+    .then(() => setup(repoRoot, {pluginRoot}))
     .then((result) => {
       const current = readJson(p.autoSetup);
       if (current?.version !== version || current?.pid !== process.pid) return current || {state: 'skipped'};
@@ -1039,6 +1051,7 @@ export function remoteSshOverview(p) {
 
 export function createControlServer({
   repoRoot,
+  pluginRoot = null,
   port,
   log = console.log,
   connectAgent = runMagpieConnect,
@@ -1734,7 +1747,7 @@ export function createControlServer({
             connection: readConnection(p.connections),
             runtime: readJson(p.status),
             dataDir: p.data,
-            gatewayBase: gatewayBase(p.home),
+            gatewayBase: gatewayBase(p.home, magpieHintsFor(p, [pluginRoot])),
             includeModel: body.model !== false,
             alive
           });
@@ -1882,14 +1895,14 @@ export function createControlServer({
             // under it; a failed stop must abort the restart.
             result = stopped.failures.length
               ? {ok: false, code: null, stdout: '', stderr: '', error: `后台未能完全停止，未执行重启：${stopped.failures.join('；')}`, stop: stopped}
-              : await runSetup(repoRoot);
+              : await runSetup(repoRoot, {pluginRoot});
           } else if (action === 'reset') {
             // The last-resort path: it keeps going when the normal stop leaves
             // processes behind, and it never lets a corrupted journal block
             // the fresh install (see resetBridge).
             result = await resetBridge(repoRoot);
           } else {
-            result = await runSetup(repoRoot);
+            result = await runSetup(repoRoot, {pluginRoot});
           }
           result.action = action;
           result.overview = await overview(repoRoot, ownPort);
@@ -1903,7 +1916,7 @@ export function createControlServer({
       if (req.method === 'GET' && url.pathname === '/api/agent/models') {
         const p = paths(repoRoot);
         try {
-          const models = await magpieCatalogue(p.home);
+          const models = await magpieCatalogue(p.home, magpieHintsFor(p, [pluginRoot]));
           const connected = await connectedModelIds(p);
           let current = null;
           for (const candidate of p.connections) {
@@ -1923,7 +1936,7 @@ export function createControlServer({
         if (busyActive()) return busyReply(res);
         const busyEntry = beginBusy('模型测试');
         try {
-          return sendJson(res, 200, {ok: true, ...(await runModelTest(repoRoot, model))});
+          return sendJson(res, 200, {ok: true, ...(await runModelTest(repoRoot, model, pluginRoot))});
         } catch (error) {
           return sendJson(res, 500, {ok: false, error: String(error.message || error)});
         } finally {
@@ -1939,7 +1952,7 @@ export function createControlServer({
         const busyEntry = beginBusy('连接模型');
         try {
           const p = paths(repoRoot);
-          const models = await magpieCatalogue(p.home);
+          const models = await magpieCatalogue(p.home, magpieHintsFor(p, [pluginRoot]));
           if (!models.some((entry) => entry.id === model)) {
             return sendJson(res, 400, {ok: false, error: '该模型已不在 Magpie 目录中，请刷新后重试'});
           }
@@ -1947,7 +1960,7 @@ export function createControlServer({
           // service first when the user has not pressed 启动 yet.
           const pid = readPid(p.supervisorPid);
           if (!pid || !alive(pid)) {
-            const setup = await runSetup(repoRoot);
+            const setup = await runSetup(repoRoot, {pluginRoot});
             if (!setup.ok) {
               return sendJson(res, 500, {ok: false, error: setup.error || '后台服务启动失败', stdout: setup.stdout, stderr: setup.stderr});
             }

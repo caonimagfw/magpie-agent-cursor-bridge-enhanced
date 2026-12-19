@@ -70,6 +70,27 @@ test('magpie config directory follows each platform', () => {
   );
 });
 
+test('magpie config directory discovers portable data dirs and env overrides first', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magpie-portable-'));
+  t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+  const home = path.join(root, 'home');
+  const natural = path.join(home, '.config', 'magpie');
+  const portableData = path.join(root, 'Magpie', 'data');
+  const pluginDir = path.join(portableData, 'plugins', 'node_modules', 'magpie-agent-cursor-bridge');
+  fs.mkdirSync(natural, {recursive: true});
+  fs.mkdirSync(pluginDir, {recursive: true});
+  fs.writeFileSync(path.join(natural, 'plugins.json'), '{"plugins":[]}');
+  fs.writeFileSync(path.join(portableData, 'gateway.json'), '{"addr":"127.0.0.1:3425"}');
+
+  // Portable data directory with a live gateway.json wins over an empty or
+  // plugins-only natural directory when hinted from the plugin install path.
+  assert.equal(magpieConfigDirFor(home, process.platform, {}, {hints: [pluginDir]}), portableData);
+  // A hint at the portable app root finds its sibling data/ directory too.
+  assert.equal(magpieConfigDirFor(home, process.platform, {}, {hints: [path.join(root, 'Magpie')]}), portableData);
+  // Explicit MAGPIE_DATA_DIR overrides standard directories even without hints.
+  assert.equal(magpieConfigDirFor(home, process.platform, {MAGPIE_DATA_DIR: portableData}), portableData);
+});
+
 test('autostart follows each platform service manager', () => {
   // Linux uses a systemd user unit as both the runtime definition and the
   // login entry; macOS keeps its LaunchAgent plist.
