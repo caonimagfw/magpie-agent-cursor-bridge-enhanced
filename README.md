@@ -5,7 +5,7 @@
 - **当前版本**：`0.2.91`（本地增强版）
 - **适配范围**：Grok Build（Cursor）3.28.x ～ 3.35.4（已适配 3.34.23 / 3.35.4）；控制台会读取本机实际版本，超出范围时标记「未验证」并建议先运行自检
 - **平台支持**：macOS（Apple Silicon 与 Intel x64，LaunchAgent 守护；Intel 引擎从对应 Release 资产按平台下载）、Windows x64（登录自启动用启动文件夹 VBS，被安全软件拦截时自动回退到 `HKCU` Run 注册表项；控制台的「启动 / 重启」经按需计划任务拉起后台，Magpie 更换插件宿主不会影响桥接；0.2.51 起 Agents Window 通过接管开始菜单启动入口注入代理，控制台支持 Windows 运行态诊断；引擎从 win32-x64 Release 资产按平台下载，无需管理员权限即可常驻；首次信任证书需一次管理员确认）与 Linux x64/arm64（systemd 用户单元守护，引擎从 linux-<arch> Release 资产按平台下载；证书写入 Grok Build `argv.json` 与用户 NSS 库，无需 root；无 systemd 用户实例时回退为分离进程）
-- **与上游的关系**：基于 [nodlles/magpie-agent-cursor-bridge](https://github.com/nodlles/magpie-agent-cursor-bridge) `v0.2.2` 与本机 fork 增补；底层引擎直接使用 [caonimagfw/cursor-byok-enhanced](https://github.com/caonimagfw/cursor-byok-enhanced)（其本身基于 [leookun/cursor-byok v1.0.1](https://github.com/leookun/cursor-byok/tree/v1.0.1) 归档版的独立分支），构建时固定克隆其对应引擎标签（当前 `engine-0.2.40`），不再对上游打补丁；Linux 适配参考 [Ice0828/magpie-agent-cursor-bridge-linux](https://github.com/Ice0828/magpie-agent-cursor-bridge-linux)
+- **与上游的关系**：基于 [nodlles/magpie-agent-cursor-bridge](https://github.com/nodlles/magpie-agent-cursor-bridge) `v0.2.2` 与本机 fork 增补；底层引擎直接使用 [caonimagfw/cursor-byok-enhanced](https://github.com/caonimagfw/cursor-byok-enhanced)（其本身基于 [leookun/cursor-byok v1.0.1](https://github.com/leookun/cursor-byok/tree/v1.0.1) 归档版的独立分支），构建时固定克隆其对应引擎标签（当前 `engine-0.2.41`），不再对上游打补丁；Linux 适配参考 [Ice0828/magpie-agent-cursor-bridge-linux](https://github.com/Ice0828/magpie-agent-cursor-bridge-linux)
 - **本仓库定位**：公开增强版，GitHub topic 已标记 `magpie-plugin`；可从 Magpie 插件页安装 `github:kingchen95272025/magpie-agent-cursor-bridge-enhanced#v0.2.91`，也支持本机源码安装
 - **变更记录**：[CHANGELOG.md](CHANGELOG.md)
 
@@ -664,8 +664,8 @@ Windows 的 Grok Build 不会解析登录 shell 环境（日志中的 `resolveSh
 `scripts/build-native.sh` 做的事：
 
 ```text
-1. git clone --branch engine-0.2.40 --depth 1 caonimagfw/cursor-byok-enhanced
-2. 校验 HEAD == f59c2852e7ebe0eb20c4f2dcc8fcbb6ecdbe9e67
+1. git clone --branch engine-0.2.41 --depth 1 caonimagfw/cursor-byok-enhanced
+2. 校验 HEAD == 37e821fc25bdf3e509196fa1319524ae7585f84f
 3. cargo build --release --locked -p cursor-server --bin cursor-magpie-bridge
 4. 复制到 bin/，校验 --version 与 integrity.json 的 engineVersion 一致
 5. 重写 integrity.json（version + engine + platforms.darwin-arm64 + engineAssets.darwin-arm64）
