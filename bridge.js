@@ -10,7 +10,8 @@ import {read as readBridgeSettings,write as writeBridgeSettings,applyModelPrefer
 import platform from './lib/platform.js';
 import {createSupervisor} from './lib/supervisor.js';
 import {acquireSupervisorLock} from './lib/supervisor-lock.js';
-import {pruneDatabase} from './control/database.js';
+import {DEFAULT_CACHE_DISK_LIMIT_BYTES,listIdleConversationIds,pruneDatabase} from './control/database.js';
+import {cursorStorePaths,findDeletedComposers} from './control/cursor-store.js';
 import {runRetentionWorker} from './lib/retention.js';
 import {writeAgentEnv,removeAgentEnv,installEnvHook,reconcileDaemonProtocol} from './lib/cursor-agent.js';
 import {withLoopbackNoProxy} from './lib/engine-env.js';
@@ -242,7 +243,27 @@ if(command==='status') {
   const target=process.argv[3]||root;
   const tracesDays=Number(process.argv[4])||0;
   const sessionsDays=Number(process.argv[5])||0;
-  const result=await pruneDatabase(path.join(target,'data/bridge.db'),{tracesDays,sessionsDays,check:false});
+  const dbPath=path.join(target,'data/bridge.db');
+  const dataDir=path.join(target,'data');
+  let deletedConversationIds=[];
+  try {
+    const idleIds=await listIdleConversationIds(dbPath,{limit:500});
+    if(idleIds.length) {
+      const store=cursorStorePaths(process.env.CURSOR_BRIDGE_HOME||os.homedir());
+      deletedConversationIds=await findDeletedComposers(store.stateDb,idleIds);
+    }
+  } catch { /* read-only consistency check is best effort */ }
+  const gcBlobs=async()=>{
+    const raw=execFileSync(platform.enginePathFor(packageDir),['--gc-blobs'],{
+      env:withLoopbackNoProxy({...process.env,CURSOR_BYOK_DATA_DIR:dataDir}),
+      encoding:'utf8',
+      timeout:60000,
+      windowsHide:true
+    });
+    const line=String(raw||'').trim().split(/\r?\n/).filter(Boolean).at(-1)||'{}';
+    return JSON.parse(line);
+  };
+  const result=await pruneDatabase(dbPath,{tracesDays,sessionsDays,diskLimitBytes:DEFAULT_CACHE_DISK_LIMIT_BYTES,deletedConversationIds,gcBlobs,check:false});
   process.stdout.write(JSON.stringify(result));
 } else if(command==='supervise') {
   fs.mkdirSync(root,{recursive:true,mode:0o700});
@@ -321,14 +342,18 @@ if(command==='status') {
       tracesDays,
       sessionsDays
     }),
+    findDeletedLiteSessions:async(ids)=>{
+      const store=cursorStorePaths(process.env.CURSOR_BRIDGE_HOME||os.homedir());
+      return findDeletedComposers(store.stateDb,ids);
+    },
     onPrune:result=>atomic(file('retention.json'),JSON.stringify(result,null,2)),
     reconcileOrca:({takeover})=>applyOrcaTakeover(takeover),
     reconcileRemoteSsh:state=>remoteSsh.reconcile(state),
     // The engine stays in follow-client mode so switching protocols never
     // restarts it; explicit choices are enforced through Cursor's settings
     // keys (and the relaunched daemon), not through GetServerConfig.
-    spawnEngine:({mode,subagentMode,showOfficialModels,preferredProxyPort:port})=>spawn(platform.enginePathFor(packageDir),[file('effective.json')],{
-      env:withLoopbackNoProxy({...process.env,CURSOR_BYOK_DATA_DIR:file('data'),CURSOR_BRIDGE_RUN_MODE:mode,CURSOR_BRIDGE_SUBAGENT_MODE:subagentMode,CURSOR_BRIDGE_OFFICIAL_MODELS:showOfficialModels?'1':'0',CURSOR_BRIDGE_HTTP_PROTOCOL:'auto',...(port?{CURSOR_BRIDGE_PROXY_PORT:port}:{})}),stdio:['pipe','pipe','pipe'],windowsHide:true
+    spawnEngine:({mode,subagentMode,showOfficialModels,memoryLimitMB,preferredProxyPort:port})=>spawn(platform.enginePathFor(packageDir),[file('effective.json')],{
+      env:withLoopbackNoProxy({...process.env,CURSOR_BYOK_DATA_DIR:file('data'),CURSOR_BRIDGE_RUN_MODE:mode,CURSOR_BRIDGE_SUBAGENT_MODE:subagentMode,CURSOR_BRIDGE_OFFICIAL_MODELS:showOfficialModels?'1':'0',CURSOR_BRIDGE_MEMORY_LIMIT_MB:String(memoryLimitMB||512),CURSOR_BRIDGE_HTTP_PROTOCOL:'auto',...(port?{CURSOR_BRIDGE_PROXY_PORT:port}:{})}),stdio:['pipe','pipe','pipe'],windowsHide:true
     }),
     // Native diagnostics can contain request information; keep them in a private local file.
     onEngineStderr:appendEngineLog,

@@ -53,7 +53,7 @@ test('missing or malformed bridge settings fall back to defaults', (t) => {
 test('out-of-range values fall back per key when read', (t) => {
   const root = setup(t);
   fs.writeFileSync(settingsFile(root), JSON.stringify({refreshSeconds: 30, gatewayGraceSeconds: 9999, logLimitMB: 8}));
-  assert.deepEqual(read(root), {runMode: 'default', subagentMode: 'async', orcaTakeover: 'on', grokTakeover: 'on', showOfficialModels: false, httpProtocol: 'auto', refreshSeconds: 30, gatewayGraceSeconds: defaults.gatewayGraceSeconds, logLimitMB: 8, tracesRetentionDays: defaults.tracesRetentionDays, sessionsRetentionDays: defaults.sessionsRetentionDays, modelNames: {}, modelOrder: [], modelHidden: [], modelEndpoints: {}, agentReview: {mode: 'official', model: '', budget: 'standard', instructions: ''}, autoReview: {mode: 'official', model: ''}, remoteSsh: {hosts: [], port: 18672}});
+  assert.deepEqual(read(root), {runMode: 'default', memoryLimitMB: 512, subagentMode: 'async', orcaTakeover: 'on', grokTakeover: 'on', showOfficialModels: false, httpProtocol: 'auto', refreshSeconds: 30, gatewayGraceSeconds: defaults.gatewayGraceSeconds, logLimitMB: 8, tracesRetentionDays: defaults.tracesRetentionDays, sessionsRetentionDays: defaults.sessionsRetentionDays, modelNames: {}, modelOrder: [], modelHidden: [], modelEndpoints: {}, agentReview: {mode: 'official', model: '', budget: 'standard', instructions: ''}, autoReview: {mode: 'official', model: ''}, remoteSsh: {hosts: [], port: 18672}});
 });
 
 test('official models are off by default and validated strictly', (t) => {
@@ -89,6 +89,18 @@ test('orca takeover defaults to on and is validated strictly', (t) => {
   assert.equal(read(root).orcaTakeover, 'off');
 });
 
+test('memory limit defaults to 512 MB and allows only the closed option set', (t) => {
+  const root = setup(t);
+  assert.equal(defaults.memoryLimitMB, 512);
+  assert.equal(defaults.sessionsRetentionDays, 30);
+  fs.writeFileSync(settingsFile(root), JSON.stringify({memoryLimitMB: 768}));
+  assert.equal(read(root).memoryLimitMB, 512);
+  assert.throws(() => write(root, {memoryLimitMB: 768}), /512、1024、2048 或 4096/);
+  for (const value of [512, 1024, 2048, 4096]) {
+    assert.equal(write(root, {memoryLimitMB: value}).memoryLimitMB, value);
+  }
+});
+
 test('run mode falls back when read and is rejected strictly', (t) => {
   const root = setup(t);
   fs.writeFileSync(settingsFile(root), JSON.stringify({runMode: 'turbo'}));
@@ -109,7 +121,7 @@ test('writes validate strictly, round-trip and keep the file private', (t) => {
   const root = setup(t);
   assert.throws(() => write(root, {refreshSeconds: 1}), /5–300/);
   const saved = write(root, {runMode: 'lite', subagentMode: 'sync', refreshSeconds: 30, gatewayGraceSeconds: 120, logLimitMB: 8});
-  assert.deepEqual(saved, {runMode: 'lite', subagentMode: 'sync', orcaTakeover: 'on', grokTakeover: 'on', showOfficialModels: false, httpProtocol: 'auto', refreshSeconds: 30, gatewayGraceSeconds: 120, logLimitMB: 8, tracesRetentionDays: defaults.tracesRetentionDays, sessionsRetentionDays: defaults.sessionsRetentionDays, modelNames: {}, modelOrder: [], modelHidden: [], modelEndpoints: {}, agentReview: {mode: 'official', model: '', budget: 'standard', instructions: ''}, autoReview: {mode: 'official', model: ''}, remoteSsh: {hosts: [], port: 18672}});
+  assert.deepEqual(saved, {runMode: 'lite', memoryLimitMB: 512, subagentMode: 'sync', orcaTakeover: 'on', grokTakeover: 'on', showOfficialModels: false, httpProtocol: 'auto', refreshSeconds: 30, gatewayGraceSeconds: 120, logLimitMB: 8, tracesRetentionDays: defaults.tracesRetentionDays, sessionsRetentionDays: defaults.sessionsRetentionDays, modelNames: {}, modelOrder: [], modelHidden: [], modelEndpoints: {}, agentReview: {mode: 'official', model: '', budget: 'standard', instructions: ''}, autoReview: {mode: 'official', model: ''}, remoteSsh: {hosts: [], port: 18672}});
   assert.deepEqual(read(root), saved);
   if (process.platform !== 'win32') assert.equal(fs.statSync(settingsFile(root)).mode & 0o777, 0o600);
   assert.deepEqual(normalize({}), defaults);

@@ -498,15 +498,19 @@ Rules:
     const runtimeVersion = runtime?.version || null;
     const versionMismatch = !!(installedVersion && runtimeVersion && runtimeVersion !== installedVersion);
     const versionText = installedVersion || '—';
+    const liteCache = runtime?.liteCache || null;
+    const configuredMemoryLimit = overview.settings?.values?.memoryLimitMB || 512;
     const databaseText = engineMode === 'lite'
-      ? '内存 · 不落盘'
+      ? (liteCache && Number.isFinite(liteCache.liveBytes)
+        ? `内存 ${bytes(liteCache.liveBytes)} / ${Math.round((liteCache.limitBytes || configuredMemoryLimit * 1048576) / 1048576)} MB${liteCache.overLimit ? ' · 活跃超限' : ''}`
+        : `内存 · 上限 ${configuredMemoryLimit} MB`)
       : (overview.database ? `${bytes(overview.database.size)} · bridge.db` : '未创建');
     const retention = overview.retention;
     const retentionTitle = !retention
       ? '尚未运行'
       : (retention.error
         ? `上次失败 · ${shorten(retention.error)}`
-        : `上次 ${timeText(retention.at)} · 调用 ${numberText(retention.calls)} / 会话 ${numberText(retention.sessions)}`);
+        : `上次 ${timeText(retention.at)} · 调用 ${numberText(retention.calls)} / 会话 ${numberText(retention.sessions)}${retention.blobsDeleted ? ` / 内容块 ${numberText(retention.blobsDeleted)}` : ''}`);
     const retentionText = retention && !retention.error ? timeText(retention.at) : '—';
     const cursor = overview.cursor;
     const cursorText = cursor?.version
@@ -587,7 +591,7 @@ Rules:
         item('release', overview.installation?.release
           ? (releaseName(overview.installation.release) || shorten(prettyPath(overview.installation.release)))
           : '—', {mono: true, title: prettyPath(overview.installation?.release || '')}),
-        item('数据库', databaseText, {tone: engineMode === 'lite' ? 'ok' : ''}),
+        item('数据库', databaseText, {tone: engineMode === 'lite' ? (liteCache?.overLimit ? 'warn' : 'ok') : ''}),
         item('自动清理', retentionText, {tone: retention?.error ? 'warn' : '', title: retentionTitle}),
         item('安装时间', timeText(overview.installation?.installed))
       ])
@@ -609,8 +613,18 @@ Rules:
     if ($('modelNamesCard')?.open && !modelNamesFilled) loadModelNames(overview);
   }
 
+  function updateMemoryLimitHint(mode) {
+    const hint = $('memoryLimitHint');
+    if (!hint) return;
+    hint.textContent = mode === 'lite'
+      ? '当前轻量模式生效中，保存后下一轮回收生效'
+      : '切换到轻量模式后生效';
+  }
+
   function fillSettings(values) {
     if (values?.runMode !== undefined) $('runMode').value = values.runMode;
+    if (values?.memoryLimitMB !== undefined) $('memoryLimitMB').value = String(values.memoryLimitMB);
+    updateMemoryLimitHint(values?.runMode || $('runMode').value);
     if (values?.subagentMode !== undefined) $('subagentMode').value = values.subagentMode;
     if (values?.httpProtocol !== undefined) $('httpProtocol').value = values.httpProtocol;
     if (values?.orcaTakeover !== undefined) $('orcaTakeover').value = values.orcaTakeover;
@@ -1076,6 +1090,7 @@ Rules:
   async function saveSettings(event) {
     event.preventDefault();
     const beforeMode = lastOverview?.settings?.values?.runMode;
+    const beforeMemoryLimit = lastOverview?.settings?.values?.memoryLimitMB;
     const beforeSubagentMode = lastOverview?.settings?.values?.subagentMode;
     const beforeHttpProtocol = lastOverview?.settings?.values?.httpProtocol;
     const beforeOfficialModels = lastOverview?.settings?.values?.showOfficialModels;
@@ -1091,6 +1106,7 @@ Rules:
     for (const key of ['runMode', 'subagentMode', 'orcaTakeover', 'httpProtocol']) {
       if ($(key).value) body[key] = $(key).value;
     }
+    if ($('memoryLimitMB')?.value) body.memoryLimitMB = Number($('memoryLimitMB').value);
     if ($('showOfficialModels').value === 'on' || $('showOfficialModels').value === 'off') {
       body.showOfficialModels = $('showOfficialModels').value === 'on';
     }
@@ -1148,8 +1164,15 @@ Rules:
         && lastOverview.runtime.version !== lastOverview.version
         ? `后台仍在运行 v${lastOverview.runtime.version}（已安装 v${lastOverview.version}），请点「重启」后新参数才会生效；`
         : '';
+      const memoryLimitHint = beforeMemoryLimit !== undefined && beforeMemoryLimit !== result.settings.memoryLimitMB
+        ? (result.settings.runMode === 'lite'
+          ? `内存上限已设为 ${result.settings.memoryLimitMB} MB，下一轮回收生效；`
+          : `内存上限已设为 ${result.settings.memoryLimitMB} MB（切换到轻量模式后生效）；`)
+        : '';
       const retentionHint = beforeTraces !== result.settings.tracesRetentionDays || beforeSessions !== result.settings.sessionsRetentionDays
-        ? '保留策略已更新，下一轮后台清理生效；'
+        ? (result.settings.sessionsRetentionDays === 0
+          ? '保留策略已更新（会话已设为不自动清理，缓存会持续增长）；'
+          : '保留策略已更新，下一轮后台清理生效；')
         : '';
       const orcaHint = result.orca?.pending === 'running'
         ? `Orca 正在运行，${result.settings.orcaTakeover === 'on' ? '接管' : '取消接管'}将在其退出后自动完成；`
@@ -1164,7 +1187,7 @@ Rules:
                 : (result.orca?.changed
                   ? `Orca 配置已${result.settings.orcaTakeover === 'on' ? '写入' : '移除'}；`
                   : '')))));
-      $('settingsHint').textContent = `已保存：${staleRuntime}${modeHint}${subagentHint}${httpProtocolHint}${officialModelsHint}${retentionHint}${orcaHint}同步间隔与容错下一轮生效，日志上限下次后台启动生效`;
+      $('settingsHint').textContent = `已保存：${staleRuntime}${modeHint}${memoryLimitHint}${subagentHint}${httpProtocolHint}${officialModelsHint}${retentionHint}${orcaHint}同步间隔与容错下一轮生效，日志上限下次后台启动生效`;
       loadStatus({quiet: true});
       loadAgentCli({force: true});
       loadGrokCli({force: true});
@@ -1221,8 +1244,9 @@ Rules:
     }
     try {
       const result = await api('/api/settings', {method: 'POST', body: {
-        runMode: values.runMode,
-        subagentMode: values.subagentMode,
+      runMode: values.runMode,
+      memoryLimitMB: values.memoryLimitMB,
+      subagentMode: values.subagentMode,
         refreshSeconds: values.refreshSeconds,
         gatewayGraceSeconds: values.gatewayGraceSeconds,
         logLimitMB: values.logLimitMB,
@@ -2144,6 +2168,32 @@ Rules:
 
   function renderDatabase(data) {
     dbData = data;
+    const isLite = lastOverview?.runtime?.engineMode === 'lite';
+    const liteCache = lastOverview?.runtime?.liteCache || null;
+    const retention = lastOverview?.retention || null;
+    const configuredMemoryLimit = lastOverview?.settings?.values?.memoryLimitMB || 512;
+    const sessionsRetention = lastOverview?.settings?.values?.sessionsRetentionDays;
+    if (isLite && !data.exists) {
+      $('dbState').textContent = liteCache && Number.isFinite(liteCache.liveBytes)
+        ? `内存 ${bytes(liteCache.liveBytes)} / ${configuredMemoryLimit} MB`
+        : `内存 · 上限 ${configuredMemoryLimit} MB`;
+      $('dbHint').textContent = liteCache?.overLimit
+        ? '轻量模式运行中：活跃会话已超过所选内存上限，已保留活跃会话不中断对话。'
+        : '轻量模式运行中：不写 bridge.db，按所选内存上限自动淘汰空闲会话。';
+      $('dbSummary').replaceChildren(
+        item('内存库活跃占用', liteCache && Number.isFinite(liteCache.liveBytes) ? bytes(liteCache.liveBytes) : '等待首轮统计', {mono: true, tone: liteCache?.overLimit ? 'warn' : ''}),
+        item('内存库总占用', liteCache && Number.isFinite(liteCache.bytes) ? bytes(liteCache.bytes) : '—', {mono: true}),
+        item('所选内存上限', `${configuredMemoryLimit} MB`, {mono: true}),
+        item('上次淘汰会话 / 内容块', liteCache ? `${numberText(liteCache.evictedSessions)} / ${numberText(liteCache.evictedBlobs)}` : '—', {mono: true})
+      );
+      $('dbSummary').hidden = false;
+      $('dbCategories').replaceChildren();
+      $('dbConversations').hidden = true;
+      $('dbDaysBox').hidden = true;
+      $('cleanCallsHint').textContent = '轻量模式无需手动清理磁盘库';
+      updateDbControls();
+      return;
+    }
     $('dbState').textContent = data.exists ? bytes(data.file.db) : '未创建';
     if (!data.exists) {
       $('dbHint').textContent = '数据库尚未创建；轻量模式下引擎不写 bridge.db，因此没有可清理的内容。';
@@ -2156,11 +2206,18 @@ Rules:
       return;
     }
     const overhead = Math.max(0, data.file.db - data.totals.bytes);
-    $('dbHint').textContent = data.deep
+    const cacheWarning = sessionsRetention === 0 ? ' · 已设为不自动清理，缓存会持续增长' : '';
+    const diskLimitText = retention?.diskLimitBytes ? bytes(retention.diskLimitBytes) : '1.0 GB';
+    const lastPruneText = !retention
+      ? '尚未运行'
+      : (retention.error ? `失败 · ${shorten(retention.error)}` : `${timeText(retention.at)} · 会话 ${numberText(retention.sessions)} / 内容块 ${numberText(retention.blobsDeleted || 0)}`);
+    $('dbHint').textContent = (data.deep
       ? '精确统计完成 · 表内数据按内容字节计算，索引与空闲页计入「索引与空闲」'
-      : '快速统计完成 · 内容块体积未计入（点「精确统计」补齐），索引与空闲页计入「索引与空闲」';
+      : '快速统计完成 · 内容块体积未计入（点「精确统计」补齐），索引与空闲页计入「索引与空闲」') + cacheWarning;
     $('dbSummary').replaceChildren(
       item('数据库文件', bytes(data.file.db), {mono: true, title: prettyPath(data.path)}),
+      item('恢复缓存上限', `${diskLimitText}${sessionsRetention === 0 ? '（已关闭自动清理）' : ''}`, {mono: true, tone: sessionsRetention === 0 ? 'warn' : ''}),
+      item('上次自动清理', lastPruneText, {tone: retention?.error ? 'warn' : ''}),
       item('WAL / SHM', `${bytes(data.file.wal)} / ${bytes(data.file.shm)}`, {mono: true}),
       item('表内数据', bytes(data.totals.bytes), {mono: true}),
       // Without the blob body sizes the remainder is not index/free space:
@@ -3518,8 +3575,9 @@ Rules:
       const button = event.target.closest?.('button[data-save-model]');
       if (button) saveModelRow(button.dataset.saveModel);
     });
+    $('runMode').addEventListener('change', () => updateMemoryLimitHint($('runMode').value));
     $('resetSettings').addEventListener('click', () => {
-      const defaults = lastOverview?.settings?.defaults || {runMode: 'default', subagentMode: 'async', orcaTakeover: 'on', showOfficialModels: false, refreshSeconds: 15, gatewayGraceSeconds: 60, logLimitMB: 4, tracesRetentionDays: 7, sessionsRetentionDays: 0};
+      const defaults = lastOverview?.settings?.defaults || {runMode: 'default', memoryLimitMB: 512, subagentMode: 'async', orcaTakeover: 'on', showOfficialModels: false, refreshSeconds: 15, gatewayGraceSeconds: 60, logLimitMB: 4, tracesRetentionDays: 7, sessionsRetentionDays: 30};
       httpProtocolDirty = true;
       fillSettings(defaults);
       $('settingsHint').textContent = '已填入默认值，点击「保存」后生效';

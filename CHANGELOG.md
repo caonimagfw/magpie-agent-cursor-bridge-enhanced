@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.2.93（会话存储改为有界恢复缓存；轻量模式新增内存上限）
+
+- **定位调整**：Cursor 负责保存长期会话，Bridge 只保留运行状态与有界恢复缓存，避免 `bridge.db` 与轻量模式内存库无限增长。
+- **轻量模式内存上限（`memoryLimitMB`）**：
+  - 默认 `512` MB，可选 `512` / `1024` / `2048` / `4096` MB（闭集校验）；计量对象为恢复缓存内存库活跃字节（非进程 RSS），保存后下一轮回收生效、不重启引擎。
+  - **如何开启轻量模式**：打开 Magpie 控制台 → 展开 **可编辑参数** → **运行与引擎** → **运行模式** 选 **轻量模式** → 保存（或直接设置 `bridge-settings.json` 的 `"runMode": "lite"`）。默认模式不受此项限制，受 `sessionsRetentionDays` 与 1 GiB 磁盘容量上限约束。
+  - 超限时按最久未使用淘汰空闲会话并执行 blob 引用回收；活跃会话（`active_run_id` 非空或存在 `running` run）永不淘汰，仅活跃会话超限时在控制台提示。
+- **默认模式保留与逐步清理**：
+  - `sessionsRetentionDays` 默认由 `0` 改为 `30`（对齐 `cleanupPeriodDays`），`tracesRetentionDays` 保持 `7`；已显式保存 `0` 的用户保留其选择并在控制台提示缓存会持续增长。
+  - 自动清理跳过活跃会话，默认按最久未使用执行 1 GiB 磁盘容量上限（按活跃页计算，排除空闲页，不执行 `VACUUM`）；读取 Cursor `composerHeaders`（只读）优先回收 Cursor 已删除会话的本地缓存。
+  - 清理完成后触发引擎 `--gc-blobs` 分批引用标记清除（旧固定引擎 `0.2.40` 不支持时自动跳过）。
+- **引擎改动（`cursor-byok-enhanced` engine-0.2.41，源码在引擎仓库）**：
+  - 新增迁移 `0010_cache_lifecycle.sql`（`blobs.last_used_at_ms` 及清理索引，不重写/删除已有数据）；
+  - 非详细模式 `record_llm_request` 不再序列化完整请求体，仅流式计算字节数；详细日志默认关闭且开启后 7 天自动过期；
+  - `Store::gc_unreferenced_blobs` 分批标记清除（根引用包含 trace 产物、存活消息图片 `image.blob_id` 与宽限期内 blob，先删 `blob_edges` 再删 `blobs`）；
+  - 轻量模式 `Store::enforce_lite_memory_limit` 按 `memoryLimitMB` 回收空闲会话、过期诊断与无引用 blob，并在空闲页过多时压缩内存库。
+  - 补齐 `server/tests/cache_lifecycle.rs` 与单元回归用例源码（本地未编译/未运行）。
+- **引擎**：`integrity.json` 仍固定 `engine-0.2.40`，待 `engine-0.2.41` 发布并重建五平台资产后同步固定。
+- 版本号升至 0.2.93。
+
+## 0.2.92（修复新建 Chat 首轮 MCP 目录重复注入导致上下文瞬间占满）
+
+- **问题**：根会话强制全量渲染 `<mcp_meta_tools>`，同一批 MCP 工具又以完整 schema 重复进入 `tools[]`（报告实测 313 个工具、请求体 1.25 MB、首轮 646,759 input tokens，见 `issue/magpie-cursor-bridge-context-bloat-report.md`）。
+- **引擎修复（`cursor-byok-enhanced` engine-0.2.41，源码在引擎仓库）**：
+  - 根运行与子代理统一使用 8,000 token 阈值，大目录走 Compact，由模型经 `GetMcpTools → CallMcpTool` 按需取 schema；
+  - 已由元工具目录覆盖的 MCP 工具按 (name, provider_identifier, tool_name) 完整身份从 `tools[]` 去重，路由映射不变；Full 渲染且描述符缺 schema 时保留直调定义。
+- **引擎**：待引擎标签 `engine-0.2.41` 发布并重建五平台后，同步 `scripts/build-native*.sh`、CI 固定提交与 `integrity.json` 的 `engineVersion`/摘要；在此之前插件仍固定 `engine-0.2.40`，该修复尚未生效。
+- 版本号升至 0.2.92。
+
 ## 0.2.91（修复停止桥接后残留代理注入导致官方模型反复重连；issue #37）
 
 - **修复（issue #37）**：macOS 上点击「停止」后控制台提示「后台已停止，Grok Build 代理已还原」、代理端口也无监听，但 `~/.zshrc` 的 `cursor-bridge agents-window` 段仍从残留的 `agent-env` 注入旧 `HTTPS_PROXY`；Grok Build 使用官方模型时持续 `connect ECONNREFUSED` 并反复重连。

@@ -666,11 +666,32 @@ function deleteRows(statements, table, where = '', available) {
   statements.push(`DELETE FROM ${quoteIdent(table)}${where ? ` WHERE ${where}` : ''};`);
 }
 
-function buildSessionsScript(days, tables, limit = 0) {
+export const DEFAULT_CACHE_DISK_LIMIT_BYTES = 1024 * 1024 * 1024;
+
+function activeConversationGuard(tables) {
+  const parts = ['active_run_id IS NULL'];
+  if (tables.has('runs')) {
+    parts.push("NOT EXISTS (SELECT 1 FROM runs r WHERE r.conversation_id = conversations.conversation_id AND r.status = 'running')");
+  }
+  return parts.join(' AND ');
+}
+
+function buildSessionsScript(days, tables, limit = 0, {excludeActive = false, orderOldest = false, ids = null, ignoreAge = false} = {}) {
   const cutoff = Date.now() - days * 86400000;
   // Retention runs while the engine keeps writing, so each pass removes a
   // bounded number of conversations and commits; the next pass continues.
   const cap = Number.isInteger(limit) && limit > 0 ? ` LIMIT ${limit}` : '';
+  const where = [];
+  if (Array.isArray(ids)) {
+    const clean = ids.map((id) => String(id || '').trim()).filter(Boolean);
+    if (!clean.length) return '';
+    where.push(`conversation_id IN (${clean.map(quoteText).join(', ')})`);
+  } else if (!ignoreAge) {
+    where.push(`updated_at_ms < ${cutoff}`);
+  }
+  if (excludeActive) where.push(activeConversationGuard(tables));
+  const whereClause = where.length ? ` WHERE ${where.join(' AND ')}` : '';
+  const orderClause = orderOldest ? ' ORDER BY updated_at_ms ASC' : '';
   const doomed = '(SELECT conversation_id FROM _doomed)';
   const runScope = `(SELECT run_id FROM runs WHERE conversation_id IN ${doomed})`;
   const roundScope = `(SELECT round_id FROM tool_rounds WHERE run_id IN ${runScope})`;
@@ -679,7 +700,7 @@ function buildSessionsScript(days, tables, limit = 0) {
     'PRAGMA defer_foreign_keys=ON;',
     'BEGIN IMMEDIATE;',
     'CREATE TEMP TABLE _counts(t TEXT PRIMARY KEY, n INTEGER NOT NULL);',
-    `CREATE TEMP TABLE _doomed AS SELECT conversation_id FROM conversations WHERE updated_at_ms < ${cutoff}${cap};`,
+    `CREATE TEMP TABLE _doomed AS SELECT conversation_id FROM conversations${whereClause}${orderClause}${cap};`,
     "INSERT OR REPLACE INTO _counts SELECT 'conversations', COUNT(*) FROM _doomed;"
   ];
   countRows(statements, 'messages', `conversation_id IN ${doomed}`, tables);
@@ -937,24 +958,70 @@ export async function cleanDatabase(dbPath, {scope = 'traces', olderThanDays = 3
   };
 }
 
+export async function listIdleConversationIds(dbPath, {limit = 500, busyTimeout = 5000} = {}) {
+  if (!dbPath || !fs.existsSync(dbPath)) return [];
+  try {
+    const tables = new Set(await listTables(dbPath));
+    if (!tables.has('conversations')) return [];
+    const cap = Math.max(1, Math.min(2000, Number(limit) || 500));
+    const rows = parseJsonRows(await sqlite(
+      dbPath,
+      `SELECT conversation_id FROM conversations WHERE ${activeConversationGuard(tables)} ORDER BY updated_at_ms ASC LIMIT ${cap};`,
+      {readonly: true, json: true, timeout: QUERY_TIMEOUT, busyTimeout}
+    ));
+    return rows.map((row) => String(row.conversation_id || '')).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+async function liveDatabaseBytes(dbPath) {
+  try {
+    const page = await pageInfo(dbPath);
+    if (!page.pageSize || !page.pageCount) return sizes(dbPath).db;
+    const livePages = Math.max(0, page.pageCount - (page.freelistCount || 0));
+    return livePages * page.pageSize;
+  } catch {
+    return sizes(dbPath).db;
+  }
+}
+
 // Automatic retention used by the supervisor. It never stops the engine and
 // never vacuums: bounded deletes in short transactions keep WAL writers
 // moving, and the freed pages are reused by later writes. Manual cleanup
 // remains the way to reclaim disk space.
-export async function pruneDatabase(dbPath, {tracesDays = 0, sessionsDays = 0, batchSize = 200, busyTimeout = 15000, maxBatches = 50, check = true} = {}) {
+export async function pruneDatabase(dbPath, {
+  tracesDays = 0,
+  sessionsDays = 0,
+  diskLimitBytes = DEFAULT_CACHE_DISK_LIMIT_BYTES,
+  deletedConversationIds = [],
+  batchSize = 200,
+  busyTimeout = 15000,
+  maxBatches = 50,
+  check = true,
+  gcBlobs = null
+} = {}) {
   const result = {
     exists: fs.existsSync(dbPath),
     at: new Date().toISOString(),
     calls: 0,
     traces: 0,
     sessions: 0,
+    deletedCursorSessions: 0,
+    blobsDeleted: 0,
+    diskLimitBytes: Number(diskLimitBytes) > 0 ? Number(diskLimitBytes) : 0,
+    liveBytes: null,
     batches: 0,
     durationMs: 0,
     check: null,
     error: null
   };
   if (!result.exists) return result;
-  if (!(Number(tracesDays) > 0) && !(Number(sessionsDays) > 0)) return result;
+  const cursorDeleted = Array.isArray(deletedConversationIds)
+    ? [...new Set(deletedConversationIds.map((id) => String(id || '').trim()).filter(Boolean))]
+    : [];
+  const canPruneSessions = Number(sessionsDays) > 0;
+  if (!(Number(tracesDays) > 0) && !canPruneSessions && !cursorDeleted.length) return result;
   const started = Date.now();
   const tables = new Set(await listTables(dbPath));
   const batch = Math.max(1, Math.min(2000, Number(batchSize) || 200));
@@ -982,14 +1049,46 @@ export async function pruneDatabase(dbPath, {tracesDays = 0, sessionsDays = 0, b
         if (!calls && !traces) break;
       }
     }
-    if (Number(sessionsDays) > 0 && tables.has('conversations')) {
+    if (cursorDeleted.length && tables.has('conversations')) {
+      for (let offset = 0; offset < cursorDeleted.length; offset += batch) {
+        const chunk = cursorDeleted.slice(offset, offset + batch);
+        const counts = await run(buildSessionsScript(0, tables, batch, {excludeActive: true, ids: chunk}));
+        const deleted = counts.conversations || 0;
+        result.deletedCursorSessions += deleted;
+        result.sessions += deleted;
+      }
+    }
+    if (canPruneSessions && tables.has('conversations')) {
       for (let pass = 0; pass < passes; pass += 1) {
-        const counts = await run(buildSessionsScript(Number(sessionsDays), tables, batch));
+        const counts = await run(buildSessionsScript(Number(sessionsDays), tables, batch, {excludeActive: true, orderOldest: true}));
         const deleted = counts.conversations || 0;
         result.sessions += deleted;
         if (!deleted) break;
       }
+      // Enforce the disk cache cap using live pages (excluding freelist), because
+      // online retention never runs VACUUM and file size alone stays flat.
+      if (result.diskLimitBytes > 0) {
+        const capBatch = Math.min(batch, 50);
+        for (let pass = 0; pass < passes; pass += 1) {
+          const live = await liveDatabaseBytes(dbPath);
+          result.liveBytes = live;
+          if (live <= result.diskLimitBytes) break;
+          const counts = await run(buildSessionsScript(0, tables, capBatch, {excludeActive: true, orderOldest: true, ignoreAge: true}));
+          const deleted = counts.conversations || 0;
+          result.sessions += deleted;
+          if (!deleted) break;
+        }
+      }
     }
+    if (gcBlobs && (result.sessions > 0 || result.calls > 0 || result.traces > 0 || (canPruneSessions && result.diskLimitBytes > 0))) {
+      try {
+        const gc = await gcBlobs();
+        if (gc && Number.isFinite(Number(gc.deleted))) result.blobsDeleted = Number(gc.deleted);
+      } catch {
+        // Older pinned engine binaries lack --gc-blobs; keep retention non-fatal.
+      }
+    }
+    if (result.liveBytes === null) result.liveBytes = await liveDatabaseBytes(dbPath);
   } catch (error) {
     result.error = String(error?.message || error);
   }

@@ -389,6 +389,7 @@ async function overview(repoRoot, port) {
       mode: runtime.mode || null,
       engineMode: runtime.engineMode || null,
       engineOfficialModels: typeof runtime.engineOfficialModels === 'boolean' ? runtime.engineOfficialModels : null,
+      liteCache: runtime.liteCache && typeof runtime.liteCache === 'object' ? runtime.liteCache : null,
       proxy: runtime.proxy || null,
       backend: runtime.backend || null,
       pid: Number(runtime.pid) || null,

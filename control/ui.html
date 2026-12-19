@@ -66,11 +66,21 @@
         <div class="settings-group-head"><span>运行与引擎</span></div>
         <div class="settings-row">
           <div class="setting">
-            <span class="label">运行模式<span class="tip" role="button" tabindex="0" aria-label="运行模式说明" data-tip="「默认模式」把会话历史写入 bridge.db；「轻量模式」把 SQLite 放在引擎进程内存，bridge.db 不再写入，引擎重启后会话历史清空。切换模式会自动重启引擎，当前对话可能中断一次。">?</span></span>
+            <span class="label">运行模式<span class="tip" role="button" tabindex="0" aria-label="运行模式说明" data-tip="「默认模式」把短期恢复缓存写入 bridge.db（按保留天数与 1 GiB 磁盘上限回收）；「轻量模式」把 SQLite 放在引擎进程内存，bridge.db 不再写入，按下方「内存上限」回收空闲会话，引擎重启后内存库清空。切换模式会自动重启引擎，当前对话可能中断一次。">?</span></span>
             <label class="field select" for="runMode"><select id="runMode" aria-label="运行模式">
               <option value="default">默认模式</option>
               <option value="lite">轻量模式</option>
             </select></label>
+          </div>
+          <div class="setting">
+            <span class="label">内存上限<span class="tip" role="button" tabindex="0" aria-label="内存上限说明" data-tip="仅轻量模式生效（开启方法：在上方「运行模式」选「轻量模式」并保存）。计量对象为恢复缓存内存库字节，默认 512 MB，可选 512 / 1024 / 2048 / 4096 MB。超限时优先淘汰最久未用的空闲会话并回收无引用内容块，不中断活跃对话。默认模式不受此项限制，请看 bridge.db 磁盘上限。">?</span></span>
+            <label class="field select" for="memoryLimitMB"><select id="memoryLimitMB" aria-label="内存上限">
+              <option value="512">512 MB（默认）</option>
+              <option value="1024">1024 MB</option>
+              <option value="2048">2048 MB</option>
+              <option value="4096">4096 MB</option>
+            </select></label>
+            <span id="memoryLimitHint" class="hint"></span>
           </div>
           <div class="setting">
             <span class="label">子代理模式<span class="tip" role="button" tabindex="0" aria-label="子代理模式说明" data-tip="「异步后台」为默认：子代理在后台运行，完成后由桥接唤醒父代理继续；「同步阻塞」强制 Task 以 run_in_background=false 执行，父代理等待子代理返回结果。切换会在数秒内重启引擎。">?</span></span>
@@ -154,7 +164,7 @@
             <label class="field" for="tracesRetentionDays"><input id="tracesRetentionDays" type="number" min="0" max="3650" step="1" inputmode="numeric" aria-label="调用日志保留（天）"><span class="unit">天</span></label>
           </div>
           <div class="setting">
-            <span class="label">历史会话保留<span class="tip" role="button" tabindex="0" aria-label="历史会话保留说明" data-tip="后台自动删除超过天数未更新的会话、消息与检查点；0 表示不自动清理。需要立即回收磁盘空间时，请使用下方「数据库管理」的手动清理。">?</span></span>
+            <span class="label">历史会话保留<span class="tip" role="button" tabindex="0" aria-label="历史会话保留说明" data-tip="Cursor 负责保存长期会话，Bridge 只保留短期恢复缓存。默认 30 天，同时受 1 GiB 磁盘容量上限约束（仅默认模式生效）；0 表示不自动清理，缓存会持续增长。需要立即回收磁盘空间时，请使用下方「数据库管理」的手动清理。">?</span></span>
             <label class="field" for="sessionsRetentionDays"><input id="sessionsRetentionDays" type="number" min="0" max="3650" step="1" inputmode="numeric" aria-label="历史会话保留（天）"><span class="unit">天</span></label>
           </div>
         </div>

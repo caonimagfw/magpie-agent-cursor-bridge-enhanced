@@ -315,18 +315,20 @@ test('destructive cleanup writes a recoverable backup and verifies the database'
   assert.equal(fs.readdirSync(backupDir).length, 1);
 });
 
-test('retention prunes old traces and sessions while keeping recent data', {skip: SKIP}, async (t) => {
+test('retention prunes old traces and idle sessions while keeping recent and active data', {skip: SKIP}, async (t) => {
   const {dbPath} = fakeDatabase(t);
   const old = Date.now() - 20 * 86400000;
+  sql(dbPath, `UPDATE conversations SET active_run_id = NULL WHERE conversation_id = 'conv-old';`);
+  sql(dbPath, `INSERT INTO conversations VALUES ('conv-active-old', NULL, 'run-active', ${old});`);
   sql(dbPath, `INSERT INTO cursor_run_traces VALUES ('trace-old', 'completed', ${old});`);
   const result = await pruneDatabase(dbPath, {tracesDays: 5, sessionsDays: 5, batchSize: 1});
   assert.equal(result.exists, true);
   assert.equal(result.calls, 1, 'only the old model call is removed');
   assert.equal(result.traces, 1, 'only the old Cursor trace is removed');
-  assert.equal(result.sessions, 1, 'only the old conversation is removed');
+  assert.equal(result.sessions, 1, 'only the old idle conversation is removed');
   assert.equal(result.error, null);
   assert.equal(result.check, 'ok');
-  assert.deepEqual(JSON.parse(query(dbPath, 'SELECT conversation_id FROM conversations;')), [{conversation_id: 'conv-new'}]);
+  assert.deepEqual(JSON.parse(query(dbPath, 'SELECT conversation_id FROM conversations ORDER BY conversation_id;')), [{conversation_id: 'conv-active-old'}, {conversation_id: 'conv-new'}]);
   assert.equal(Number(JSON.parse(query(dbPath, "SELECT COUNT(*) AS n FROM llm_calls WHERE call_id = 'call-old';"))[0].n), 0);
   assert.equal(Number(JSON.parse(query(dbPath, "SELECT COUNT(*) AS n FROM llm_calls WHERE call_id = 'call-new';"))[0].n), 1);
   assert.equal(query(dbPath, 'PRAGMA foreign_key_check;').trim(), '');

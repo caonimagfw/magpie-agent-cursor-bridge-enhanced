@@ -430,17 +430,21 @@ test('retention runs in the background without blocking the engine',async()=>{
   assert.equal(pruned[0].tracesDays,7);
 });
 
-test('retention is skipped in lite mode',async()=>{
+test('retention skips disk prune in lite mode and queues deleted cursor sessions',async()=>{
   let ran=0;
+  const seenIds=[];
   const h=harness({
-    isEnding:(state)=>state.publishes.some(entry=>entry.state==='connected'),
+    maxTicks:2,
     retentionInitialDelayMs:0,
-    configure:()=>({...BASE_SETTINGS,runMode:'lite',tracesRetentionDays:7,sessionsRetentionDays:0}),
-    pruneDatabase:async()=>{ran+=1;return {};}
+    configure:()=>({...BASE_SETTINGS,runMode:'lite',memoryLimitMB:1024,tracesRetentionDays:7,sessionsRetentionDays:30}),
+    pruneDatabase:async()=>{ran+=1;return {};},
+    findDeletedLiteSessions:async(ids)=>{seenIds.push(...ids);return ['deleted-1'];}
   });
   await h.supervisor.run();
   await new Promise((resolve)=>setImmediate(resolve));
   assert.equal(ran,0);
+  assert.equal(h.state.spawns[0].memoryLimitMB,1024);
+  assert.deepEqual(seenIds,[]);
 });
 
 test('a failing retention recorder cannot surface as an unhandled rejection',async()=>{

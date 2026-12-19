@@ -869,3 +869,28 @@ export async function scanCategoryCached(stateDb, {category, mode = 'estimate'} 
   scanPending.set(cacheKey, promise);
   return promise;
 }
+
+// Returns the subset of `ids` that no longer appear in Cursor's composerHeaders.
+// Fails closed to [] when the database or table is unreadable so a transient
+// error can never trigger eviction of live local caches.
+export async function findDeletedComposers(stateDb, ids) {
+  if (!stateDb || !fs.existsSync(stateDb) || !Array.isArray(ids) || !ids.length) return [];
+  const candidates = [...new Set(ids.map((id) => String(id || '').trim()).filter(Boolean))];
+  if (!candidates.length) return [];
+  try {
+    const tables = await fileTables(stateDb);
+    if (!tables.has('composerHeaders')) return [];
+    const present = new Set();
+    const options = {readonly: true, json: true, timeout: FAST_TIMEOUT, busyTimeout: 5000};
+    for (let offset = 0; offset < candidates.length; offset += 200) {
+      const chunk = candidates.slice(offset, offset + 200);
+      const rows = parseJson(await sqlite(stateDb, `SELECT composerId FROM composerHeaders WHERE composerId IN (${quoteList(chunk)});`, options));
+      for (const row of rows) {
+        if (row?.composerId) present.add(String(row.composerId));
+      }
+    }
+    return candidates.filter((id) => !present.has(id));
+  } catch {
+    return [];
+  }
+}
