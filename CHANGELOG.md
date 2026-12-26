@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.96（固定引擎端口避免 Cursor 终端代理失效；升级引擎修复 Windows 启动崩溃）
+
+- **修复（桥接重启后 Cursor 终端里的 `git push` 等报 `Failed to connect to 127.0.0.1 port <旧端口>`）**：Cursor 只在启动时读取一次登录 Shell 解析出的代理环境，而桥接每次「停止」都会从 `status.json` 删除 `proxy` 字段，再次启动时读不到旧端口，引擎改用随机新端口，已运行的 Cursor 及其终端仍拿着旧端口的 `HTTPS_PROXY`。
+  - 新增 `lib/proxy-port.js`：桥接拿到代理端口时写入运行目录下的 `proxy-port` 文件；启动时优先读取该文件，没有记录再回退读 `status.json`。
+  - `bridge.js` 的 `syncAgentEnv` 同步记录端口，`preferredProxyPort` 改用 `readLastProxyPort(root)`；停止、重启、强制重置后都沿用同一端口。
+  - 注入机制（`~/.zshrc` 的 `agents-window` 区块、`agent-env`、Cursor `settings.json` 的 `http.proxy`）不变，不修改系统代理或 `~/.gitconfig`，GitHub Desktop 等全局应用不受影响。
+- **修复（Windows 引擎启动即崩溃，0xC0000005）**：底层引擎 `cursor-byok-enhanced` 升至 `engine-0.2.43`（构建工具链固定为 Rust 1.100.1，不再随 stable 浮动；`engine-0.2.42` 的 Windows 产物执行 `--version` 即访问冲突退出）。
+- 版本号升至 0.2.96；`integrity.json` 固定 `engine-0.2.43` 与五平台 SHA-256，四个 `scripts/build-native*.sh`、CI 校验 commit 与 `README.md` 同步更新。
+
 ## 0.2.95（控制台展示缓存命中率；修复请求上下文投影导致的前缀缓存失效）
 
 - **修复（经 Magpie 转上游时提示缓存命中率偏低）**：底层引擎 `cursor-byok-enhanced` 升至 `engine-0.2.42`：
