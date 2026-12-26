@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.95（控制台展示缓存命中率；修复请求上下文投影导致的前缀缓存失效）
+
+- **修复（经 Magpie 转上游时提示缓存命中率偏低）**：底层引擎 `cursor-byok-enhanced` 升至 `engine-0.2.42`：
+  - 请求上下文投影改为 append-only（`Keep` / `Clear`）。此前每轮模型调用前只保留最新一条 `request-context:*` 并覆盖其文本，上下文变化时历史里的旧副本被删除、后续消息整体前移，相邻调用在缓存 TTL 内出现 `cache_read≈0` 与整段 `cache_write`；现在普通轮次与自动压缩保留全部已存上下文，变化时只在尾部追加新事件，仅用户 `/summarize` 触发的显式压缩清空生成上下文。
+  - `<user_info>` 移除重复的 `Today's date`（每轮 runtime 消息的 `<timestamp>` 已含日期时间）。
+  - 新增前缀指纹诊断：每次 provider 调用在引擎日志记录 `instructions`、序列化后的 `tools`、最新 `request-context` 文本的摘要，便于把剩余缓存中断归因到具体变化项。
+- **新增（控制台缓存命中率统计）**：`/api/calls` 返回 `cache` 汇总（时间窗口内 `input_tokens`、`cache_read_tokens`、`cache_write_tokens`、命中率与 `cache_read=0 且 cache_write>20k` 的前缀断裂次数），最近调用记录增加 `cacheWriteTokens`。仅默认模式（`data/bridge.db` 落盘）可读，轻量模式内存库无明细。
+- **修复（Windows CI）**：`test/install.test.js` 的 `file:///src/pkg` 断言改为 `pathToFileURL(path.resolve('/src/pkg'))`，Windows 上生成带盘符的合法 URL。
+- 版本号升至 0.2.95；`integrity.json` 固定 `engine-0.2.42`，四个 `scripts/build-native*.sh` 与 CI 校验 commit 同步更新。
+
 ## 0.2.94（适配便携版 Magpie 数据目录；修复非市场手动安装出现重复插件）
 
 - **便携版 Magpie 数据目录发现**：

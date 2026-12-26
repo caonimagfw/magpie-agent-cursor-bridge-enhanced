@@ -1,28 +1,28 @@
 {
-  "version": "0.2.94",
-  "engineVersion": "0.2.41",
+  "version": "0.2.95",
+  "engineVersion": "0.2.42",
   "engineAssets": {
     "baseUrl": "https://github.com/caonimagfw/cursor-byok-enhanced/releases/download",
     "files": {
       "darwin-arm64": {
-        "release": "engine-0.2.41",
-        "name": "cursor-magpie-bridge-0.2.41-darwin-arm64.gz"
+        "release": "engine-0.2.42",
+        "name": "cursor-magpie-bridge-0.2.42-darwin-arm64.gz"
       },
       "darwin-x64": {
-        "release": "engine-0.2.41",
-        "name": "cursor-magpie-bridge-0.2.41-darwin-x64.gz"
+        "release": "engine-0.2.42",
+        "name": "cursor-magpie-bridge-0.2.42-darwin-x64.gz"
       },
       "win32-x64": {
-        "release": "engine-0.2.41",
-        "name": "cursor-magpie-bridge-0.2.41-win32-x64.exe.gz"
+        "release": "engine-0.2.42",
+        "name": "cursor-magpie-bridge-0.2.42-win32-x64.exe.gz"
       },
       "linux-x64": {
-        "release": "engine-0.2.41",
-        "name": "cursor-magpie-bridge-0.2.41-linux-x64.gz"
+        "release": "engine-0.2.42",
+        "name": "cursor-magpie-bridge-0.2.42-linux-x64.gz"
       },
       "linux-arm64": {
-        "release": "engine-0.2.41",
-        "name": "cursor-magpie-bridge-0.2.41-linux-arm64.gz"
+        "release": "engine-0.2.42",
+        "name": "cursor-magpie-bridge-0.2.42-linux-arm64.gz"
       }
     }
   },
