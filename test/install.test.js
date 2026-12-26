@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import zlib from 'node:zlib';
@@ -776,7 +776,7 @@ test('plugin registration recognises GitHub and npm specs as the same package',(
  assert.equal(pluginRegistration('magpie-agent-cursor-bridge@0.2.70',base).npm,true);
  assert.equal(pluginRegistration('magpie-agent-cursor-bridge',base).npm,true);
  assert.equal(pluginRegistration('/src/pkg',base).source,true);
- assert.equal(pluginRegistration('file:///src/pkg',base).source,true);
+ assert.equal(pluginRegistration(pathToFileURL(path.resolve('/src/pkg')).href,base).source,true);
  assert.equal(pluginRegistration('/share/pkg',base).target,true);
  assert.equal(pluginRegistration('github:kingchen95272025/magpie-agent-cursor-bridge-enhanced',base).path,false);
 
