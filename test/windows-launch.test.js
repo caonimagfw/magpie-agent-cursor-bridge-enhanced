@@ -469,17 +469,19 @@ test('the launcher exports the bridge environment to the app it starts', {skip: 
   const result = spawnSync(cscript, ['//B', '//Nologo', launcher, 'hello world'], {encoding: 'utf8', timeout: 30000, windowsHide: true});
   assert.equal(result.status, 0, result.stderr || String(result.error));
 
+  const expected = ['http://127.0.0.1:58160', 'C:\\certs\\ca.crt', '1', 'example.com,127.0.0.1,localhost,::1', 'hello world'];
+  // cscript returns before the launched WScript child writes its file, and the
+  // child creates the file before filling it: wait for all five lines.
   const deadline = Date.now() + 20000;
-  while (!fs.existsSync(output) && Date.now() < deadline) {
+  let lines = [];
+  while (Date.now() < deadline) {
+    if (fs.existsSync(output)) {
+      lines = fs.readFileSync(output, 'utf8').replace(/\r/g, '').split('\n');
+      if (lines.length >= expected.length && lines[expected.length - 1] === expected[expected.length - 1]) break;
+    }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  assert.equal(fs.existsSync(output), true, 'the launcher started the application');
-  const lines = fs.readFileSync(output, 'utf8').replace(/\r/g, '').split('\n');
-  assert.equal(lines[0], 'http://127.0.0.1:58160');
-  assert.equal(lines[1], 'C:\\certs\\ca.crt');
-  assert.equal(lines[2], '1');
-  assert.equal(lines[3], 'example.com,127.0.0.1,localhost,::1');
-  assert.equal(lines[4], 'hello world', 'script arguments are forwarded');
+  assert.deepEqual(lines.slice(0, expected.length), expected);
 });
 
 test('registry records resolve install locations and icons on non-default drives', () => {
