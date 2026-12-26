@@ -14,6 +14,7 @@ import {DEFAULT_CACHE_DISK_LIMIT_BYTES,listIdleConversationIds,pruneDatabase} fr
 import {cursorStorePaths,findDeletedComposers} from './control/cursor-store.js';
 import {runRetentionWorker} from './lib/retention.js';
 import {writeAgentEnv,removeAgentEnv,installEnvHook,reconcileDaemonProtocol} from './lib/cursor-agent.js';
+import {readLastProxyPort,rememberProxyPort} from './lib/proxy-port.js';
 import {withLoopbackNoProxy} from './lib/engine-env.js';
 import {syncGrokConfig} from './lib/grok-cli.js';
 import {installWindowsLaunchEntry} from './lib/windows-launch.js';
@@ -39,6 +40,7 @@ function syncAgentEnv(extra) {
   if(stopping||!proxy) { removeAgentEnv(root); return; }
   const caPath=file('data/ca/ca.crt');
   writeAgentEnv(root,{proxy,caPath:fs.existsSync(caPath)?caPath:null});
+  rememberProxyPort(root,proxy);
 }
 // `magpie plugin update` replaces the plugin without running setup, so an
 // upgraded install can reach the new supervisor with the 0.2.46 Agents Window
@@ -281,11 +283,9 @@ if(command==='status') {
   // out a lock that is still initializing, and reclaims only a dead owner.
   const lockHandle=await acquireSupervisorLock(lock,{isLive:isLiveSupervisor});
   let ending=false;
-  // Lite mode starts from an empty in-memory database, so the proxy port cannot
-  // be read back from SQLite. Carry the last port across restarts: Cursor does
-  // not re-read http.proxy until it restarts.
-  let preferredProxyPort='';
-  try {const last=JSON.parse(fs.readFileSync(file('status.json'),'utf8'));const url=new URL(last.proxy);if(url.port) preferredProxyPort=url.port;} catch {}
+  // Cursor reads the login-shell proxy env once at launch; restarting on a new
+  // port leaves its shells on a dead HTTPS_PROXY, so reuse the last port (status.json loses it on stop).
+  const preferredProxyPort=readLastProxyPort(root);
   const remoteSsh=createRemoteSshManager({
     root,
     home:homeDir(),
