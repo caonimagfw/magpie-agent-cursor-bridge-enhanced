@@ -7,7 +7,7 @@ import path from 'node:path';
 import platform from '../lib/platform.js';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {readDatabase, readRecentCalls, cleanDatabase, pruneDatabase, sqlite, buildCleanupScript} from '../control/database.js';
+import {readDatabase, readRecentCalls, readCacheSummary, cleanDatabase, pruneDatabase, sqlite, buildCleanupScript} from '../control/database.js';
 import {createControlServer} from '../control/server.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -162,6 +162,7 @@ test('recent calls expose model, latency, tokens and redacted errors', {skip: SK
   assert.equal(all.calls[0].status, 'failed');
   assert.equal(all.calls[0].durationMs, 800);
   assert.equal(all.calls[0].totalTokens, 20);
+  assert.equal(all.calls[0].cacheWriteTokens, 0);
   assert.equal(all.calls[0].httpStatus, 401);
   assert.match(all.calls[0].error, /HTTP 401/);
   assert.doesNotMatch(all.calls[0].error, /fake-secret/);
@@ -169,6 +170,24 @@ test('recent calls expose model, latency, tokens and redacted errors', {skip: SK
   const errors = await readRecentCalls(dbPath, {errorsOnly: true});
   assert.deepEqual(errors.calls.map((call) => call.id), ['call-new']);
   const missing = await readRecentCalls(path.join(path.dirname(dbPath), 'missing.db'));
+  assert.equal(missing.exists, false);
+});
+
+test('cache summary reports hit rate and prefix breaks', {skip: SKIP}, async (t) => {
+  const {dbPath} = fakeDatabase(t);
+  const now = Date.now();
+  sql(dbPath, `INSERT INTO llm_calls(call_id, run_id, conversation_id, status, created_at_ms, input_tokens, cache_read_tokens, cache_write_tokens) VALUES
+    ('call-hit', 'run-new', 'conv-new', 'completed', ${now}, 100, 900, 100),
+    ('call-break', 'run-new', 'conv-new', 'completed', ${now}, 10, 0, 30000);`);
+  const summary = await readCacheSummary(dbPath, {hours: 24});
+  assert.equal(summary.exists, true);
+  assert.equal(summary.calls, 3);
+  assert.equal(summary.inputTokens, 130);
+  assert.equal(summary.cacheReadTokens, 902);
+  assert.equal(summary.cacheWriteTokens, 30100);
+  assert.equal(summary.prefixBreaks, 1);
+  assert.equal(summary.hitRate, 902 / (130 + 902 + 30100));
+  const missing = await readCacheSummary(path.join(path.dirname(dbPath), 'missing.db'));
   assert.equal(missing.exists, false);
 });
 

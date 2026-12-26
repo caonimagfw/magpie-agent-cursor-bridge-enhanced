@@ -15,7 +15,7 @@ import {grokCliStatus, installGrokConfig, removeGrokConfig} from '../lib/grok-cl
 import {installWindowsLaunchEntry, removeWindowsLaunchEntry, grokBuildVersionFor} from '../lib/windows-launch.js';
 import {orcaStatus, reconcileOrca} from '../lib/orca.js';
 import {version} from '../version.js';
-import {readDatabase, readRecentCalls} from './database.js';
+import {readDatabase, readRecentCalls, readCacheSummary} from './database.js';
 import {cursorStorePaths, readStoreOverview, listWorkspaces, listComposers, readComposer, readSessionSizes, readKvValue, scanCategoryCached, previewComposers, deleteComposers, vacuumStore, storeFreeSpace, cursorRunning, clearStoreCaches, CATEGORIES, OFFICIAL_ACTIONS} from './cursor-store.js';
 import {tailFile, redact, classify} from './diagnostics.js';
 import {runSelfTest} from './selftest.js';
@@ -1492,8 +1492,10 @@ export function createControlServer({
         const p = paths(repoRoot);
         const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || 25));
         const errorsOnly = url.searchParams.get('errors') === '1';
+        const hours = Number(url.searchParams.get('hours')) || 24;
         try {
-          return sendJson(res, 200, {ok: true, ...(await readRecentCalls(p.database, {limit, errorsOnly}))});
+          const cache = await readCacheSummary(p.database, {hours});
+          return sendJson(res, 200, {ok: true, ...(await readRecentCalls(p.database, {limit, errorsOnly})), cache});
         } catch (error) {
           return sendJson(res, 500, {ok: false, error: `读取调用记录失败：${error.message}`});
         }

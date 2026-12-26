@@ -578,7 +578,7 @@ export async function readRecentCalls(dbPath, {limit = 25, errorsOnly = false} =
   const where = errorsOnly ? "WHERE status != 'completed' OR COALESCE(error_message, '') != ''" : '';
   const full = `SELECT call_id, run_id, conversation_id, model_id, display_name, model_hash, provider_type,
                        request_type, status, finish_reason, created_at_ms, duration_ms, ttft_ms,
-                       input_tokens, output_tokens, total_tokens, cache_read_tokens, reasoning_tokens,
+                       input_tokens, output_tokens, total_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens,
                        http_status, error_kind, error_message
                 FROM llm_calls ${where} ORDER BY created_at_ms DESC LIMIT ${cap};`;
   const minimal = `SELECT call_id, run_id, conversation_id, status, finish_reason, created_at_ms, error_message
@@ -612,11 +612,60 @@ export async function readRecentCalls(dbPath, {limit = 25, errorsOnly = false} =
         outputTokens: Number(row.output_tokens) || 0,
         totalTokens: Number(row.total_tokens) || 0,
         cacheReadTokens: Number(row.cache_read_tokens) || 0,
+        cacheWriteTokens: Number(row.cache_write_tokens) || 0,
         reasoningTokens: Number(row.reasoning_tokens) || 0,
         httpStatus: Number(row.http_status) || null,
         error: redact(error).slice(0, 500)
       };
     })
+  };
+}
+
+// Cache totals over a rolling window. A call that reads nothing but writes a
+// large prompt is the signature of a broken provider prefix; fresh input is
+// counted separately because it is always billed uncached.
+const CACHE_BREAK_MIN_WRITE_TOKENS = 20000;
+
+export async function readCacheSummary(dbPath, {hours = 24} = {}) {
+  if (!fs.existsSync(dbPath)) return {exists: false};
+  const tables = new Set(await listTables(dbPath));
+  if (!tables.has('llm_calls')) return {exists: true, calls: 0};
+  const window = Math.max(1, Math.min(720, Number(hours) || 24));
+  const sinceMs = Date.now() - window * 3600000;
+  const full = `SELECT COUNT(*) AS calls,
+                       COALESCE(SUM(COALESCE(input_tokens, 0)), 0) AS input_tokens,
+                       COALESCE(SUM(COALESCE(cache_read_tokens, 0)), 0) AS cache_read_tokens,
+                       COALESCE(SUM(COALESCE(cache_write_tokens, 0)), 0) AS cache_write_tokens,
+                       COALESCE(SUM(CASE WHEN COALESCE(cache_read_tokens, 0) = 0
+                                           AND COALESCE(cache_write_tokens, 0) > ${CACHE_BREAK_MIN_WRITE_TOKENS}
+                                         THEN 1 ELSE 0 END), 0) AS prefix_breaks
+                FROM llm_calls WHERE created_at_ms >= ${sinceMs};`;
+  let rows;
+  try {
+    rows = parseJson(await sqlite(dbPath, full, {readonly: true, json: true, timeout: QUERY_TIMEOUT}));
+  } catch {
+    // Older engine schemas lack cache_write_tokens; report what the read column carries.
+    const minimal = `SELECT COUNT(*) AS calls,
+                            COALESCE(SUM(COALESCE(input_tokens, 0)), 0) AS input_tokens,
+                            COALESCE(SUM(COALESCE(cache_read_tokens, 0)), 0) AS cache_read_tokens
+                     FROM llm_calls WHERE created_at_ms >= ${sinceMs};`;
+    rows = parseJson(await sqlite(dbPath, minimal, {readonly: true, json: true, timeout: QUERY_TIMEOUT}));
+  }
+  const row = rows?.[0] || {};
+  const inputTokens = Number(row.input_tokens) || 0;
+  const cacheReadTokens = Number(row.cache_read_tokens) || 0;
+  const cacheWriteTokens = Number(row.cache_write_tokens) || 0;
+  const promptTokens = inputTokens + cacheReadTokens + cacheWriteTokens;
+  return {
+    exists: true,
+    sinceMs,
+    calls: Number(row.calls) || 0,
+    inputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    promptTokens,
+    hitRate: promptTokens > 0 ? cacheReadTokens / promptTokens : 0,
+    prefixBreaks: Number(row.prefix_breaks) || 0
   };
 }
 
