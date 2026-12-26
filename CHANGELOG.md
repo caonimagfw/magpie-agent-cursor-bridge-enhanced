@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.97（升级引擎至 engine-0.2.44：清洗异常用量并限制 append-only 上下文旧副本）
+
+- **修复（上游异常用量导致上下文瞬间占满）**：底层引擎 `cursor-byok-enhanced` 升至 `engine-0.2.44`，`ProviderRouter` 在记录与转发前调用 `sanitize_usage()`：当上游返回的 `context_input_tokens` 超过请求字节长度时改用本地估算值并清空缓存字段，避免 Cursor 上下文进度条与自动压缩锚点被异常值拉满（实测 `claude-fable-5-2` 首轮 77KB 请求上报 164,349 input tokens）。
+- **修复（append-only 请求上下文旧副本累积）**：除最新一条外的 `request-context:*` 副本总 token 超过模型窗口 1/5（窗口未知时 40,000）时触发一次自动压缩，只保留最新上下文；阈值以下普通轮次仍保持 append-only 前缀缓存。
+- 版本号升至 0.2.97；`integrity.json` 固定 `engine-0.2.44` 与五平台 SHA-256，四个 `scripts/build-native*.sh`、CI 校验 commit 与 `README.md` 同步更新。
+
 ## 0.2.96（固定引擎端口避免 Cursor 终端代理失效；升级引擎修复 Windows 启动崩溃）
 
 - **修复（桥接重启后 Cursor 终端里的 `git push` 等报 `Failed to connect to 127.0.0.1 port <旧端口>`）**：Cursor 只在启动时读取一次登录 Shell 解析出的代理环境，而桥接每次「停止」都会从 `status.json` 删除 `proxy` 字段，再次启动时读不到旧端口，引擎改用随机新端口，已运行的 Cursor 及其终端仍拿着旧端口的 `HTTPS_PROXY`。
