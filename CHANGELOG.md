@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.98（升级引擎至 engine-0.2.45：上下文计量与缓存归因修复、控制台最近调用卡片）
+
+- **升级引擎至 `engine-0.2.45`**：`sanitize_usage()` 保留字节门槛并新增逐字段校验（越界缓存读/写单独清空并标记 `sanitized`，经迁移 `0011` 写入 `llm_calls.sanitized_usage`）；`ContextUsageAnchor` 压到本地估算 ×1.5 防止虚高锚点提前压缩；本地估算改用 CJK 感知权重（ASCII 0.273 / 非 ASCII 0.55）；旧副本阈值只计规范消息生成的 `request-context:*`；窗口未知时进度条以 200,000 兜底；OpenAI 兼容路径 `prompt_cache_key` 不再限 `gpt*` 并解析网关转发的 `cache_read_input_tokens` / `cache_creation_input_tokens`。
+- **修复（控制台缓存汇总口径）**：`readCacheSummary()` 按引擎同一口径计算 fresh input（Anthropic 直接取 `input_tokens`，OpenAI 系扣除缓存读写），不再重复计入 `cache_read`。
+- **新增（控制台「最近调用与缓存归因」卡片）**：可折叠只读卡片读取 `/api/calls?limit=50`，展示近 24 小时缓存汇总、最近调用列表与归因标签（`已清洗` / `Anthropic 未命中缓存` / `网关未返回缓存字段`），旧库缺少 `sanitized_usage` 列时自动回退。
+- 版本号升至 0.2.98；`integrity.json` 固定 `engine-0.2.45` 与五平台 SHA-256，四个 `scripts/build-native*.sh`、CI 校验 commit 与 `README.md` 同步更新。
+
 ## 0.2.97（升级引擎至 engine-0.2.44：清洗异常用量并限制 append-only 上下文旧副本）
 
 - **修复（上游异常用量导致上下文瞬间占满）**：底层引擎 `cursor-byok-enhanced` 升至 `engine-0.2.44`，`ProviderRouter` 在记录与转发前调用 `sanitize_usage()`：当上游返回的 `context_input_tokens` 超过请求字节长度时改用本地估算值并清空缓存字段，避免 Cursor 上下文进度条与自动压缩锚点被异常值拉满（实测 `claude-fable-5-2` 首轮 77KB 请求上报 164,349 input tokens）。

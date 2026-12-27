@@ -108,6 +108,8 @@ Rules:
   let lastOverview = null;
   let dbData = null;
   let dbLoading = false;
+  let callsData = null;
+  let callsLoading = false;
   let agentModels = {at: 0, models: null, connected: null};
   let pendingClean = null;
   let cleaning = false;
@@ -282,6 +284,7 @@ Rules:
         if (cell && typeof cell === 'object') {
           td.textContent = String(cell.text ?? '');
           if (cell.mono) td.className = 'mono';
+          if (cell.tone === 'warn') td.classList.add('warn');
           if (cell.title) td.title = cell.title;
         } else {
           td.textContent = String(cell ?? '');
@@ -2315,6 +2318,59 @@ Rules:
     }
   }
 
+  const CACHE_ATTRIBUTION_TEXT = {
+    sanitized: '用量被本地清洗',
+    no_cache_hit: 'Anthropic 未命中缓存',
+    gateway_omitted_cache_details: '网关未返回缓存字段'
+  };
+
+  function renderCalls(data) {
+    callsData = data;
+    const calls = data.calls || [];
+    const cache = data.cache || {};
+    $('callsState').textContent = calls.length ? `${numberText(calls.length)} 条` : '无调用';
+    $('callsSummary').textContent = cache.exists
+      ? `近 24 小时：输入 ${numberText(cache.inputTokens || 0)} · 缓存读 ${numberText(cache.cacheReadTokens || 0)} · 缓存写 ${numberText(cache.cacheWriteTokens || 0)} · 命中率 ${cache.promptTokens ? `${((cache.hitRate || 0) * 100).toFixed(1)}%` : '—'} · 前缀断裂 ${numberText(cache.prefixBreaks || 0)}`
+      : '轻量模式无磁盘调用记录';
+    if (!calls.length) {
+      const empty = document.createElement('p');
+      empty.className = 'hint';
+      empty.textContent = cache.exists ? '最近没有调用记录。' : '轻量模式：调用记录不落盘。';
+      $('callsBody').replaceChildren(empty);
+      return;
+    }
+    const rows = calls.map((call) => {
+      const badges = [];
+      if (call.sanitizedUsage) badges.push('已清洗');
+      if (call.cacheAttribution) badges.push(CACHE_ATTRIBUTION_TEXT[call.cacheAttribution] || call.cacheAttribution);
+      return [
+        timeText(call.created),
+        {text: call.model || '—', title: call.id, mono: true},
+        call.status + (call.error ? ` · ${call.error}` : ''),
+        numberText(call.inputTokens),
+        numberText(call.cacheReadTokens),
+        numberText(call.cacheWriteTokens),
+        badges.length ? {text: badges.join(' · '), tone: call.sanitizedUsage ? 'warn' : ''} : '—'
+      ];
+    });
+    $('callsBody').replaceChildren(dbTable(['时间', '模型', '状态', '输入', '缓存读', '缓存写', '归因'], rows));
+  }
+
+  async function loadCalls() {
+    if (callsLoading) return;
+    callsLoading = true;
+    $('callsState').textContent = '读取中…';
+    try {
+      const data = await api('/api/calls?limit=50');
+      renderCalls(data);
+    } catch (error) {
+      $('callsState').textContent = '读取失败';
+      $('callsSummary').textContent = `读取失败：${error.message}`;
+    } finally {
+      callsLoading = false;
+    }
+  }
+
   function cleanupPlan(scope) {
     const days = Number($('cleanDays').value) || 3;
     const vacuum = scope === 'vacuum' || $('dbVacuum').checked;
@@ -3481,6 +3537,10 @@ Rules:
       if (event.key === 'Enter') { event.preventDefault(); saveRemoteSshPort(); }
     });
     $('agentTakeover').addEventListener('change', toggleAgentTakeover);
+    $('callsCard').addEventListener('toggle', () => {
+      if ($('callsCard').open && !callsData && !callsLoading) loadCalls();
+    });
+    $('callsRefresh').addEventListener('click', () => loadCalls());
     $('diagCard').addEventListener('toggle', () => {
       if ($('diagCard').open && !$('diagOutput').dataset.loaded) {
         $('diagOutput').dataset.loaded = '1';

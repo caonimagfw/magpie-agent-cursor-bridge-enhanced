@@ -573,6 +573,20 @@
     </div>
   </details>
 
+  <details id="callsCard" class="card db-card">
+    <summary>
+      <span class="db-title"><h2>最近调用与缓存归因</h2><span class="hint">只读最近 50 条调用，标出被清洗的用量与零缓存原因</span></span>
+      <span class="hint db-state" id="callsState">展开时读取</span>
+    </summary>
+    <div class="db-body">
+      <div class="db-toolbar">
+        <button id="callsRefresh" class="ghost" type="button">刷新</button>
+        <span class="hint" id="callsSummary"></span>
+      </div>
+      <div id="callsBody"></div>
+    </div>
+  </details>
+
   <details id="diagCard" class="card db-card">
     <summary>
       <span class="db-title"><h2>日志与诊断</h2><span class="hint">engine / supervisor 日志尾部与诊断包</span></span>

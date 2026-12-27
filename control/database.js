@@ -576,9 +576,14 @@ export async function readRecentCalls(dbPath, {limit = 25, errorsOnly = false} =
   const tables = new Set(await listTables(dbPath));
   if (!tables.has('llm_calls')) return {exists: true, calls: [], truncated: false};
   const where = errorsOnly ? "WHERE status != 'completed' OR COALESCE(error_message, '') != ''" : '';
+  // sanitized_usage marks rows whose counts sanitize_usage replaced locally;
+  // older schemas lack it and simply report false.
+  const hasSanitizedFlag = (await tableColumns(dbPath)).get('llm_calls')?.has('sanitized_usage') === true;
+  const sanitizedColumn = hasSanitizedFlag ? 'sanitized_usage' : '0 AS sanitized_usage';
   const full = `SELECT call_id, run_id, conversation_id, model_id, display_name, model_hash, provider_type,
                        request_type, status, finish_reason, created_at_ms, duration_ms, ttft_ms,
                        input_tokens, output_tokens, total_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens,
+                       ${sanitizedColumn},
                        http_status, error_kind, error_message
                 FROM llm_calls ${where} ORDER BY created_at_ms DESC LIMIT ${cap};`;
   const minimal = `SELECT call_id, run_id, conversation_id, status, finish_reason, created_at_ms, error_message
@@ -614,11 +619,24 @@ export async function readRecentCalls(dbPath, {limit = 25, errorsOnly = false} =
         cacheReadTokens: Number(row.cache_read_tokens) || 0,
         cacheWriteTokens: Number(row.cache_write_tokens) || 0,
         reasoningTokens: Number(row.reasoning_tokens) || 0,
+        sanitizedUsage: Number(row.sanitized_usage) === 1,
+        cacheAttribution: cacheAttribution(row),
         httpStatus: Number(row.http_status) || null,
         error: redact(error).slice(0, 500)
       };
     })
   };
+}
+
+// Explains a zero cache reading when the provider reported prompt tokens but
+// neither cache column: a sanitized row, an Anthropic call with no hit, or an
+// OpenAI-style gateway that omitted prompt_tokens_details.
+function cacheAttribution(row) {
+  if (Number(row.sanitized_usage) === 1) return 'sanitized';
+  if (Number(row.input_tokens) > 0 && row.cache_read_tokens == null && row.cache_write_tokens == null) {
+    return String(row.request_type || '') === 'anthropic' ? 'no_cache_hit' : 'gateway_omitted_cache_details';
+  }
+  return '';
 }
 
 // Cache totals over a rolling window. A call that reads nothing but writes a
@@ -633,7 +651,11 @@ export async function readCacheSummary(dbPath, {hours = 24} = {}) {
   const window = Math.max(1, Math.min(720, Number(hours) || 24));
   const sinceMs = Date.now() - window * 3600000;
   const full = `SELECT COUNT(*) AS calls,
-                       COALESCE(SUM(COALESCE(input_tokens, 0)), 0) AS input_tokens,
+                       COALESCE(SUM(CASE WHEN request_type = 'anthropic'
+                                         THEN MAX(0, COALESCE(input_tokens, 0))
+                                         ELSE MAX(0, COALESCE(input_tokens, 0)
+                                           - COALESCE(cache_read_tokens, 0)
+                                           - COALESCE(cache_write_tokens, 0)) END), 0) AS input_tokens,
                        COALESCE(SUM(COALESCE(cache_read_tokens, 0)), 0) AS cache_read_tokens,
                        COALESCE(SUM(COALESCE(cache_write_tokens, 0)), 0) AS cache_write_tokens,
                        COALESCE(SUM(CASE WHEN COALESCE(cache_read_tokens, 0) = 0
@@ -655,6 +677,8 @@ export async function readCacheSummary(dbPath, {hours = 24} = {}) {
   const inputTokens = Number(row.input_tokens) || 0;
   const cacheReadTokens = Number(row.cache_read_tokens) || 0;
   const cacheWriteTokens = Number(row.cache_write_tokens) || 0;
+  // Anthropic reports fresh input only; OpenAI-style prompt_tokens already
+  // includes cached tokens, so its fresh share is prompt minus both caches.
   const promptTokens = inputTokens + cacheReadTokens + cacheWriteTokens;
   return {
     exists: true,

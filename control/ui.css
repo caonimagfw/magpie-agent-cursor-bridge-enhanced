@@ -362,6 +362,7 @@ input[type="checkbox"] { accent-color: var(--magpie-accent, var(--accent)); widt
 .db-table th:nth-child(2), .db-table td:nth-child(2) { width: 104px; }
 .db-table th:nth-child(3), .db-table td:nth-child(3) { width: 132px; }
 .db-table td.mono { font-family: var(--magpie-code, var(--code)); }
+.db-table td.warn { color: var(--amber); }
 .db-sub { border: 1px solid var(--magpie-line, var(--line)); border-radius: var(--r-md); overflow: hidden; background: var(--magpie-card, var(--card)); }
 .db-sub > summary { display: flex; align-items: baseline; gap: 8px; padding: 8px 12px; cursor: pointer; font-size: 12px; font-weight: 500; background: var(--surface-2); transition: background .12s var(--ease); }
 .db-sub > summary:hover { background: var(--surface-3); }

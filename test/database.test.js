@@ -164,6 +164,8 @@ test('recent calls expose model, latency, tokens and redacted errors', {skip: SK
   assert.equal(all.calls[0].totalTokens, 20);
   assert.equal(all.calls[0].cacheWriteTokens, 0);
   assert.equal(all.calls[0].httpStatus, 401);
+  assert.equal(all.calls[0].sanitizedUsage, false);
+  assert.equal(all.calls[0].cacheAttribution, '');
   assert.match(all.calls[0].error, /HTTP 401/);
   assert.doesNotMatch(all.calls[0].error, /fake-secret/);
   assert.match(all.calls[0].error, /\[redacted\]/);
@@ -171,6 +173,18 @@ test('recent calls expose model, latency, tokens and redacted errors', {skip: SK
   assert.deepEqual(errors.calls.map((call) => call.id), ['call-new']);
   const missing = await readRecentCalls(path.join(path.dirname(dbPath), 'missing.db'));
   assert.equal(missing.exists, false);
+});
+
+test('recent calls attribute a zero cache reading', {skip: SKIP}, async (t) => {
+  const {dbPath} = fakeDatabase(t);
+  const now = Date.now();
+  sql(dbPath, `INSERT INTO llm_calls(call_id, run_id, conversation_id, request_type, status, created_at_ms, input_tokens) VALUES
+    ('call-anthropic-zero', 'run-new', 'conv-new', 'anthropic', 'completed', ${now}, 500),
+    ('call-gateway-zero', 'run-new', 'conv-new', 'openai-chat', 'completed', ${now}, 500);`);
+  const calls = (await readRecentCalls(dbPath, {limit: 10})).calls;
+  const byId = Object.fromEntries(calls.map((call) => [call.id, call]));
+  assert.equal(byId['call-anthropic-zero'].cacheAttribution, 'no_cache_hit');
+  assert.equal(byId['call-gateway-zero'].cacheAttribution, 'gateway_omitted_cache_details');
 });
 
 test('cache summary reports hit rate and prefix breaks', {skip: SKIP}, async (t) => {
@@ -182,13 +196,32 @@ test('cache summary reports hit rate and prefix breaks', {skip: SKIP}, async (t)
   const summary = await readCacheSummary(dbPath, {hours: 24});
   assert.equal(summary.exists, true);
   assert.equal(summary.calls, 3);
-  assert.equal(summary.inputTokens, 130);
+  // Fixture row call-new is OpenAI-style: prompt already includes the cache
+  // counts, so fresh input is 20 - 2; call-old sits outside the 24h window.
+  assert.equal(summary.inputTokens, 18);
   assert.equal(summary.cacheReadTokens, 902);
   assert.equal(summary.cacheWriteTokens, 30100);
   assert.equal(summary.prefixBreaks, 1);
-  assert.equal(summary.hitRate, 902 / (130 + 902 + 30100));
+  assert.equal(summary.hitRate, 902 / (18 + 902 + 30100));
   const missing = await readCacheSummary(path.join(path.dirname(dbPath), 'missing.db'));
   assert.equal(missing.exists, false);
+});
+
+test('cache summary does not double-count cached tokens for OpenAI-style rows', {skip: SKIP}, async (t) => {
+  const {dbPath} = fakeDatabase(t);
+  const now = Date.now();
+  sql(dbPath, `INSERT INTO llm_calls(call_id, run_id, conversation_id, request_type, status, created_at_ms, input_tokens, cache_read_tokens, cache_write_tokens) VALUES
+    ('call-openai', 'run-new', 'conv-new', 'openai-chat', 'completed', ${now}, 1000, 800, 0),
+    ('call-anthropic', 'run-new', 'conv-new', 'anthropic', 'completed', ${now}, 200, 600, 100);`);
+  const summary = await readCacheSummary(dbPath, {hours: 24});
+  // OpenAI prompt_tokens=1000 already includes the 800 cached: fresh 200.
+  // Anthropic input_tokens=200 is fresh only: prompt 200+600+100.
+  // Plus the fixture's own in-window row (fresh 18, cache 2; call-old is outside 24h).
+  assert.equal(summary.inputTokens, 400 + 18);
+  assert.equal(summary.cacheReadTokens, 1400 + 2);
+  assert.equal(summary.cacheWriteTokens, 100);
+  assert.equal(summary.promptTokens, 400 + 1400 + 100 + 20);
+  assert.equal(summary.hitRate, (1400 + 2) / summary.promptTokens);
 });
 
 test('read-only queries fall back when a WAL database lost its sidecars', {skip: SKIP}, async (t) => {
