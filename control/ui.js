@@ -2330,7 +2330,7 @@ Rules:
     const cache = data.cache || {};
     $('callsState').textContent = calls.length ? `${numberText(calls.length)} 条` : '无调用';
     $('callsSummary').textContent = cache.exists
-      ? `近 24 小时：输入 ${numberText(cache.inputTokens || 0)} · 缓存读 ${numberText(cache.cacheReadTokens || 0)} · 缓存写 ${numberText(cache.cacheWriteTokens || 0)} · 命中率 ${cache.promptTokens ? `${((cache.hitRate || 0) * 100).toFixed(1)}%` : '—'} · 前缀断裂 ${numberText(cache.prefixBreaks || 0)}`
+      ? `近 24 小时：输入 ${numberText(cache.inputTokens || 0)} · 缓存读 ${numberText(cache.cacheReadTokens || 0)} · 缓存写 ${numberText(cache.cacheWriteTokens || 0)} · 命中率 ${cache.promptTokens ? `${((cache.hitRate || 0) * 100).toFixed(1)}%` : '—'} · 前缀断裂 ${numberText(cache.prefixBreaks || 0)}${cache.untrustedCalls ? ` · 用量不可信 ${numberText(cache.untrustedCalls)} 次（未计入命中率）` : ''}${cache.usageUnreliable ? ' · ⚠ 该网关用量上报不可靠' : ''}`
       : '轻量模式无磁盘调用记录';
     if (!calls.length) {
       const empty = document.createElement('p');

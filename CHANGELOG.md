@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.99（升级引擎至 engine-0.2.46：推理回放裁剪、用量可信度分级与上下文计数校准）
+
+- **升级引擎至 `engine-0.2.46`**：`reasoning_replay=auto` 下推理只回放最后一条用户消息之后的轮次（签名/推理错误时全量回放重试并记住）；`sanitize_usage` 只判定不改写，`usage_trust` 经迁移 `0012` 写入 `llm_calls`，不可信用量不移动进度条、不作压缩锚点；按模型 EMA 校准上下文计数（1.0–3.0，只上调），锚点上限改为校准估算 ×1.4；`request-context` 分段增量追加，避免 MCP 状态抖动整份追加副本；Shell 输出回放前去除 ANSI 并折叠 `` 进度行。
+- **控制台缓存汇总**：`readCacheSummary()` 排除 `sanitized_usage = 1` 的不可信调用并报告其数量，不可信占比超过 30% 时提示网关用量上报不可靠；最近调用列表新增 `usageTrust` 字段。
+- 版本号升至 0.2.99；`integrity.json` 固定 `engine-0.2.46` 与五平台 SHA-256，四个 `scripts/build-native*.sh`、CI 校验 commit 与 `README.md` 同步更新。
+
 ## 0.2.98（升级引擎至 engine-0.2.45：上下文计量与缓存归因修复、控制台最近调用卡片）
 
 - **升级引擎至 `engine-0.2.45`**：`sanitize_usage()` 保留字节门槛并新增逐字段校验（越界缓存读/写单独清空并标记 `sanitized`，经迁移 `0011` 写入 `llm_calls.sanitized_usage`）；`ContextUsageAnchor` 压到本地估算 ×1.5 防止虚高锚点提前压缩；本地估算改用 CJK 感知权重（ASCII 0.273 / 非 ASCII 0.55）；旧副本阈值只计规范消息生成的 `request-context:*`；窗口未知时进度条以 200,000 兜底；OpenAI 兼容路径 `prompt_cache_key` 不再限 `gpt*` 并解析网关转发的 `cache_read_input_tokens` / `cache_creation_input_tokens`。

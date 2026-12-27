@@ -224,6 +224,25 @@ test('cache summary does not double-count cached tokens for OpenAI-style rows', 
   assert.equal(summary.hitRate, (1400 + 2) / summary.promptTokens);
 });
 
+test('cache summary leaves untrusted usage out of the hit rate', {skip: SKIP}, async (t) => {
+  const {dbPath} = fakeDatabase(t);
+  const now = Date.now();
+  sql(dbPath, `ALTER TABLE llm_calls ADD COLUMN sanitized_usage INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE llm_calls ADD COLUMN usage_trust TEXT;
+    INSERT INTO llm_calls(call_id, run_id, conversation_id, request_type, status, created_at_ms, input_tokens, cache_read_tokens, cache_write_tokens, sanitized_usage, usage_trust) VALUES
+    ('call-trusted', 'run-new', 'conv-new', 'openai-chat', 'completed', ${now}, 1000, 900, 0, 0, 'trusted'),
+    ('call-inflated', 'run-new', 'conv-new', 'openai-chat', 'completed', ${now}, 164349, 0, 0, 1, 'implausible');`);
+  const summary = await readCacheSummary(dbPath, {hours: 24});
+  // The fixture's in-window row (fresh 18, cache 2) plus the trusted call only.
+  assert.equal(summary.calls, 2);
+  assert.equal(summary.untrustedCalls, 1);
+  assert.equal(summary.cacheReadTokens, 902);
+  assert.equal(summary.promptTokens, 1020);
+  assert.equal(summary.usageUnreliable, true);
+  const calls = (await readRecentCalls(dbPath, {limit: 10})).calls;
+  assert.equal(calls.find((call) => call.id === 'call-inflated').usageTrust, 'implausible');
+});
+
 test('read-only queries fall back when a WAL database lost its sidecars', {skip: SKIP}, async (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cursor-bridge-wal-'));
   t.after(() => fs.rmSync(home, {recursive: true, force: true}));

@@ -580,10 +580,12 @@ export async function readRecentCalls(dbPath, {limit = 25, errorsOnly = false} =
   // older schemas lack it and simply report false.
   const hasSanitizedFlag = (await tableColumns(dbPath)).get('llm_calls')?.has('sanitized_usage') === true;
   const sanitizedColumn = hasSanitizedFlag ? 'sanitized_usage' : '0 AS sanitized_usage';
+  const hasTrust = (await tableColumns(dbPath)).get('llm_calls')?.has('usage_trust') === true;
+  const trustColumn = hasTrust ? 'usage_trust' : 'NULL AS usage_trust';
   const full = `SELECT call_id, run_id, conversation_id, model_id, display_name, model_hash, provider_type,
                        request_type, status, finish_reason, created_at_ms, duration_ms, ttft_ms,
                        input_tokens, output_tokens, total_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens,
-                       ${sanitizedColumn},
+                       ${sanitizedColumn}, ${trustColumn},
                        http_status, error_kind, error_message
                 FROM llm_calls ${where} ORDER BY created_at_ms DESC LIMIT ${cap};`;
   const minimal = `SELECT call_id, run_id, conversation_id, status, finish_reason, created_at_ms, error_message
@@ -620,6 +622,7 @@ export async function readRecentCalls(dbPath, {limit = 25, errorsOnly = false} =
         cacheWriteTokens: Number(row.cache_write_tokens) || 0,
         reasoningTokens: Number(row.reasoning_tokens) || 0,
         sanitizedUsage: Number(row.sanitized_usage) === 1,
+        usageTrust: row.usage_trust ? String(row.usage_trust) : null,
         cacheAttribution: cacheAttribution(row),
         httpStatus: Number(row.http_status) || null,
         error: redact(error).slice(0, 500)
@@ -650,6 +653,11 @@ export async function readCacheSummary(dbPath, {hours = 24} = {}) {
   if (!tables.has('llm_calls')) return {exists: true, calls: 0};
   const window = Math.max(1, Math.min(720, Number(hours) || 24));
   const sinceMs = Date.now() - window * 3600000;
+  // Untrusted usage (sanitized_usage = 1) keeps the provider's raw numbers,
+  // which can exceed the prompt; leave those rows out of the hit rate and
+  // report how many were excluded instead.
+  const hasSanitizedFlag = (await tableColumns(dbPath)).get('llm_calls')?.has('sanitized_usage') === true;
+  const trustedOnly = hasSanitizedFlag ? ' AND sanitized_usage = 0' : '';
   const full = `SELECT COUNT(*) AS calls,
                        COALESCE(SUM(CASE WHEN request_type = 'anthropic'
                                          THEN MAX(0, COALESCE(input_tokens, 0))
@@ -661,10 +669,17 @@ export async function readCacheSummary(dbPath, {hours = 24} = {}) {
                        COALESCE(SUM(CASE WHEN COALESCE(cache_read_tokens, 0) = 0
                                            AND COALESCE(cache_write_tokens, 0) > ${CACHE_BREAK_MIN_WRITE_TOKENS}
                                          THEN 1 ELSE 0 END), 0) AS prefix_breaks
-                FROM llm_calls WHERE created_at_ms >= ${sinceMs};`;
+                FROM llm_calls WHERE created_at_ms >= ${sinceMs}${trustedOnly};`;
   let rows;
+  let untrusted = 0;
   try {
     rows = parseJson(await sqlite(dbPath, full, {readonly: true, json: true, timeout: QUERY_TIMEOUT}));
+    if (hasSanitizedFlag) {
+      const counted = parseJson(await sqlite(dbPath,
+        `SELECT COUNT(*) AS untrusted FROM llm_calls WHERE created_at_ms >= ${sinceMs} AND sanitized_usage = 1;`,
+        {readonly: true, json: true, timeout: QUERY_TIMEOUT}));
+      untrusted = Number(counted?.[0]?.untrusted) || 0;
+    }
   } catch {
     // Older engine schemas lack cache_write_tokens; report what the read column carries.
     const minimal = `SELECT COUNT(*) AS calls,
@@ -689,7 +704,10 @@ export async function readCacheSummary(dbPath, {hours = 24} = {}) {
     cacheWriteTokens,
     promptTokens,
     hitRate: promptTokens > 0 ? cacheReadTokens / promptTokens : 0,
-    prefixBreaks: Number(row.prefix_breaks) || 0
+    prefixBreaks: Number(row.prefix_breaks) || 0,
+    untrustedCalls: untrusted,
+    // More than 30% untrusted rows means the gateway's usage is unreliable.
+    usageUnreliable: untrusted > 0 && untrusted / ((Number(row.calls) || 0) + untrusted) > 0.3
   };
 }
 
